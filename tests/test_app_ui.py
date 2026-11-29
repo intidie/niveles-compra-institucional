@@ -329,7 +329,7 @@ def test_vista_construye_tabs_ayudas_y_tema_oscuro(cliente):
     assert col.props["dark-page"] == ui_mod.BG_PAGINA and col.props["primary"] == ui_mod.COLORES_QUASAR["primary"]
     assert "color-scheme" in cliente._head_html and ui_mod.BG_POPUP in cliente._head_html
     assert not [e for e in els if isinstance(e, ui.table) and "dark" not in e.props]
-    assert len([e for e in els if isinstance(e, ui.expansion)]) == 10 + 6  # pestaña Modelo + 6 acordeones de Valor Justo
+    assert len([e for e in els if isinstance(e, ui.expansion)]) == 10 + 7  # pestaña Modelo + 7 acordeones de Valor Justo
 
 
 def test_vista_refresca_con_datos_sinteticos(cliente, df_sintetico, monkeypatch):

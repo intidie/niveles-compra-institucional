@@ -164,13 +164,13 @@ def test_historico_sin_colores_fuera_de_la_paleta_y_alfa_derivado():
 
 
 # ============================================================================== textos de ayuda
-def test_ayuda_del_historico_explica_bandas_y_limites():
+def test_ayuda_del_historico_explica_la_grafica_compacta_y_sus_limites():
     txt = " ".join(ui_mod.texto_ayuda_historico())
-    for clave in ("+10 a +30 %", "−10 a −30 %", "margen de seguridad", "sobrevaloración", "ILUSTRATIVA", "Piso fundamental"):
+    for clave in ("ILUSTRATIVA", "verde", "rojo", "interpolada entre reportes", "NO es point-in-time", "Hoy"):
         assert clave in txt, clave
-    for clave in ("causal", "ancla final", "point-in-time", "reconstrucción", "no son point-in-time"):
+    for clave in ("ancla final", "reconstrucción", "no son point-in-time", "sin escalones"):
         assert clave in txt.lower(), clave
-    assert str(fv.TRANSICION_DIAS) in txt and str(fv.REZAGO_PUBLICACION_DIAS) in txt
+    assert str(fv.REZAGO_PUBLICACION_DIAS) in txt and "bandas" not in txt.lower()
 
 
 def test_texto_de_sliders_usa_las_constantes_y_avisa_del_limite():
@@ -185,7 +185,7 @@ def test_explicacion_de_modelos_usa_los_motivos_reales_del_motor():
     esc = fv.calcular_escenarios(e, None, None, None, 100.0)
     ex = ui_mod.explicacion_modelos(esc["modelos"])
     assert [f[0] for f in ex["familias"]] == ["DCF (flujos descontados)", "Múltiplos", "Valor / Dividendos"]
-    assert len(ex["modelos"]) == 15 and all(m["linea"] for m in ex["modelos"])
+    assert len(ex["modelos"]) == len(fv.MODELOS) and all(m["linea"] for m in ex["modelos"])
     por = {n["id"]: n["motivo"] for n in ex["no_aplican"]}
     assert set(por) == {"pe", "graham", "lynch"} and all(por.values())
     motivo_motor = next(m for m in esc["modelos"] if m["id"] == "pe")["motivo"]
@@ -198,15 +198,15 @@ def test_vista_estructura_de_bloques_y_acordeones_cerrados(cliente, vista):
     from nicegui import ui
     els = list(cliente.elements.values())
     bloques = [e.props["data-bloque"] for e in els if "data-bloque" in e.props]
-    assert bloques == ["kpis", "historico", "desglose"]
+    assert bloques == ["kpis", "pistas", "historico", "desglose"]
     exp = {e.props["data-exp"]: e for e in els if isinstance(e, ui.expansion) and "data-exp" in e.props}
-    assert set(exp) == {"vj-ayuda", "vj-barras", "vj-explicacion", "vj-supuestos", "vj-modelos", "vj-parametros"}
+    assert set(exp) == {"vj-guia", "vj-ayuda", "vj-barras", "vj-explicacion", "vj-supuestos", "vj-modelos", "vj-parametros"}
     assert all(e.props["model-value"] is False or not e.value for e in exp.values())          # colapsados por defecto
     assert exp["vj-ayuda"].props["label"].startswith("? Cómo interpretar")
     assert exp["vj-modelos"].props["label"] == "Activar / Desactivar modelos"
     assert exp["vj-parametros"].props["label"] == "Parámetros de sensibilidad"
     assert len([e for e in els if isinstance(e, ui.card) and e.props.get("data-kpi")]) == 4
-    assert [e.props["data-kpi"] for e in els if isinstance(e, ui.card) and e.props.get("data-kpi")] == ["precio", "fair", "piso", "diag"]
+    assert [e.props["data-kpi"] for e in els if isinstance(e, ui.card) and e.props.get("data-kpi")] == ["fair", "upside", "incert", "rango"]
     assert not [e for e in els if isinstance(e, ui.plotly)]
 
 
@@ -218,12 +218,13 @@ def test_vista_graficos_se_actualizan_sin_recrearse(cliente, vista):
     vista.vj_sl["wacc"].value = 11.0
     despues = [e for e in cliente.elements.values() if isinstance(e, ui.echart)]
     assert antes == despues == [vista.vj_hist, vista.vj_barras]                              # mismos elementos
-    assert len(vista.vj_hist.options["series"]) == n_series == 10                             # misma estructura: ECharts fusiona
+    assert len(vista.vj_hist.options["series"]) == n_series == 5                              # misma estructura: ECharts fusiona
     assert len(vista.vj_barras.options["series"]) == 2
 
 
 def test_vista_los_cuatro_lugares_dicen_lo_mismo_tras_cada_cambio(vista):
-    """KPI Medio, marca vertical de las barras, ultimo punto (ancla) del historico y linea de Analisis: una sola verdad."""
+    """KPI Medio, marca vertical de las barras, ultimo punto (ancla) del historico, pista de modelos y linea de Analisis:
+    una sola verdad."""
     vista.sw_vj.value = True
 
     def coherente():
@@ -236,7 +237,9 @@ def test_vista_los_cuatro_lugares_dicen_lo_mismo_tras_cada_cambio(vista):
         assert vista.grafico_overlays["vj"]["precio"] == pytest.approx(med, abs=0.01)
         piso = vista.vj_esc["pesimista"]["fair_value"]
         assert vista.vj_kpi["piso"].text == f"${piso:,.2f}"
-        assert _por_nombre(vista.vj_hist.options)[ui_mod.SERIE_VJ]["markLine"]["data"][0]["yAxis"] == pytest.approx(piso, abs=0.01)
+        pista = next(p for p in vista.vj_pistas["pistas"] if p["id"] == "modelos")
+        assert pista["marca"] == pytest.approx(med) and pista["min"] <= piso + 1e-9
+        assert f"${med:,.2f}" in vista.vj_pista_html["modelos"].content
     coherente()
     vista.vj_rows["dcf_5y_fcf"]["chk"].value = False
     coherente()
@@ -335,7 +338,7 @@ def test_serie_se_calcula_fuera_del_hilo_de_eventos(cliente, vista, monkeypatch)
     asyncio.run(correr())
     assert visto["cargando"] is True and llamadas and llamadas[-1]["hilo"] != visto["principal"]
     assert vista.vj_cargando.visible is False and vista.vj_serie is not None
-    assert len(_por_nombre(vista.vj_hist.options)[ui_mod.SERIE_VJ]["data"]) > 60
+    assert len(_por_nombre(vista.vj_hist.options)[ui_mod.SERIE_VJ]["data"]) == 60          # la serie falsa (compacta)
 
 
 def test_serie_atrasada_se_descarta_si_hay_una_peticion_mas_nueva(cliente, vista, monkeypatch):

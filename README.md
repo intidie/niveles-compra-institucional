@@ -24,12 +24,20 @@ Abre la aplicación y, en la pestaña **Análisis**, elige un ticker (por ejempl
 **Recalcular**. El botón de estrella guarda el ticker en **tu watchlist**; en la pestaña **Watchlist** el botón Escanear
 calcula solo las acciones de tu lista y las ordena por puntaje. La pestaña **Modelo** explica la metodología.
 
-La pestaña **Valor Justo** calcula 15 modelos de valoración (DCF a 5 y 10 años sobre FCF, EBITDA e ingresos; P/E,
-EV/EBITDA, EV/Ingresos, P/B, P/FCF; DDM; EPV; Graham; Lynch) con los estados financieros de SEC EDGAR, en **dos
-escenarios: Medio y Pesimista** (no hay optimista). Muestra 4 tarjetas (precio, valor justo Medio, piso fundamental
-Pesimista y diagnóstico de valoración con su incertidumbre), un gráfico histórico con bandas de ±10/20/30 % y, en
-acordeones, las barras por modelo, la activación de modelos y los sliders de WACC, g y margen de seguridad (se recalculan
-al instante, sin consultar nada). El interruptor **Mostrar Valor Justo** (activado por defecto) dibuja en Análisis solo la línea del Escenario
+La pestaña **Valor Justo** calcula 16 modelos de valoración (DCF a 5 y 10 años sobre FCF, EBITDA e ingresos; P/E,
+EV/EBITDA, EV/Ingresos, EV/OCF, P/B, P/FCF; DDM; EPV; Graham; Lynch) con los estados financieros de SEC EDGAR, en **dos
+escenarios: Medio y Pesimista** (no hay optimista). El consolidado pondera cada familia (DCF, Múltiplos, Valor /
+Dividendos) según cuántos modelos aporta, con rendimientos decrecientes (raíz del número de modelos, tope 9, mínimo
+10 %); la tarjeta muestra los pesos reales del ticker. El P/E mezcla el EPS forward solo cuando el EPS contable está muy
+deprimido (p. ej. por la amortización de una adquisición), y en ADRs las cifras se convierten al tipo de cambio vigente
+y por el ratio ADR (sin cambio histórico). Se presenta como una tarjeta «Fair Value»: 4 cifras (valor justo
+promedio con su precio de margen de seguridad, Upside en verde/rojo con la etiqueta Infravalorada/Sobrevalorada,
+incertidumbre Baja/Media/Alta con su CV y el rango del piso Pesimista al máximo de los modelos), tres pistas de rango
+con la **misma escala** (52 semanas con el precio, objetivos de analistas si hay cobertura y el rango de los modelos con
+el valor justo Medio; una línea tenue marca el precio), una gráfica compacta e **ilustrativa** de precio frente a valor
+justo (interpolada entre reportes, sombreado verde/rojo) y, en acordeones, las barras por modelo, la activación de
+modelos («N modelos activos» abre el detalle) y los sliders de WACC, g y margen de seguridad (se recalculan al instante,
+sin consultar nada). El interruptor **Mostrar Valor Justo** (activado por defecto) dibuja en Análisis solo la línea del Escenario
 Medio. Si el ticker aún no tiene datos, el botón **Calcular valor justo de <TICKER>** de esa pestaña lo obtiene en segundos
 (sin backtest ni consultas Form 4 / 13F); **Recalcular** hace el análisis completo.
 

@@ -28,6 +28,8 @@ def _aislado(monkeypatch, tmp_path):
     monkeypatch.setenv("NIVELES_DATA_DIR", str(tmp_path / "datos"))
     monkeypatch.delenv("PORT", raising=False)
     monkeypatch.setattr(fv, "_descargar_tnx", lambda: None)
+    monkeypatch.setattr(fv, "_descargar_fx", lambda par: None)      # sin red: los ADR caen al comportamiento "No aplica"
+    monkeypatch.setattr(fv, "_FX_MEM", {})
     monkeypatch.setitem(fv._RF_MEM, "t", 0.0)
     monkeypatch.setitem(fv._RF_MEM, "ttl", 0.0)
 
@@ -333,23 +335,27 @@ def _m(id_, precio, familia):
             "motivo_exclusion": None if precio is not None else "x"}
 
 
-def test_consolidado_iguala_las_tres_familias():
+def test_consolidado_pondera_las_familias_por_raiz_de_n():
     lista = [_m("d1", 100.0, "DCF"), _m("d2", 110.0, "DCF"), _m("d3", 90.0, "DCF"), _m("d4", 100.0, "DCF"),
              _m("m1", 80.0, "Múltiplos"), _m("m2", 90.0, "Múltiplos"),
              _m("dd", 120.0, "Dividendos"), _m("v1", 100.0, "Valor")]
     a = fv.agregar_valor_justo(lista, None, 0.25, 100.0)
-    # DCF = 100 ; Multiplos = 85 ; Valor/Dividendos = 110 -> (100+85+110)/3 = 98.3333
-    assert a["fair_value"] == pytest.approx(295.0 / 3)
-    assert a["pesos_familias"] == {g: pytest.approx(1 / 3) for g in fv.GRUPOS}
+    # DCF = 100 (n=4) ; Multiplos = 85 (n=2) ; Valor/Dividendos = 110 (n=2): pesos raiz(n) = 2 : 1.4142 : 1.4142
+    s2 = 2 ** 0.5
+    assert a["fair_value"] == pytest.approx((2 * 100 + s2 * 85 + s2 * 110) / (2 + 2 * s2))
+    assert a["pesos_familias"] == {"DCF": pytest.approx(2 / (2 + 2 * s2)), "Múltiplos": pytest.approx(s2 / (2 + 2 * s2)),
+                                   "Valor / Dividendos": pytest.approx(s2 / (2 + 2 * s2))}
+    assert a["n_por_familia"] == {"DCF": 4, "Múltiplos": 2, "Valor / Dividendos": 2}
     assert a["submedias"] == {"DCF": 100.0, "Múltiplos": 85.0, "Valor / Dividendos": 110.0}
     assert a["promedio_simple"] == pytest.approx(790.0 / 8) and a["mediana"] == pytest.approx(100.0)
-    assert a["metodo"] == "igualacion_familias" and a["incertidumbre"] in fv.NIVELES_INCERTIDUMBRE
+    assert a["metodo"] == "familias_ponderadas" and a["incertidumbre"] in fv.NIVELES_INCERTIDUMBRE
 
 
 def test_consolidado_renormaliza_si_falta_una_familia():
     lista = [_m("d1", 100.0, "DCF"), _m("d2", 140.0, "DCF"), _m("v1", 60.0, "Valor"), _m("dd", 80.0, "Dividendos")]
     a = fv.agregar_valor_justo(lista, None, 0.25, 100.0)
     # sin Multiplos: DCF = 120 ; Valor/Dividendos = 70 -> pesos 1/2 y 1/2 -> 95
+    # sin Multiplos: DCF n=2 (120), Valor/Dividendos n=2 (70): pesos iguales -> 95
     assert a["fair_value"] == pytest.approx(95.0) and a["pesos_familias"] == {"DCF": 0.5, "Valor / Dividendos": 0.5}
     solo = fv.agregar_valor_justo(lista, ["v1", "dd"], 0.25, 100.0)
     assert solo["fair_value"] == pytest.approx(70.0) and solo["pesos_familias"] == {"Valor / Dividendos": 1.0}
@@ -360,10 +366,11 @@ def test_iqr_descarta_outliers_antes_de_igualar_familias():
     lista = [_m("d1", 100.0, "DCF"), _m("m1", 102.0, "Múltiplos"), _m("v1", 98.0, "Valor"), _m("dd", 101.0, "Dividendos"),
              _m("d2", 1000.0, "DCF")]
     a = fv.agregar_valor_justo(lista, None, 0.25, 100.0)
-    assert a["modelos_outlier"] == ["d2"] and a["fair_value"] == pytest.approx((100 + 102 + 99.5) / 3)
+    assert a["modelos_outlier"] == ["d2"]
+    assert a["fair_value"] == pytest.approx((100 + 102 + 99.5 * 2 ** 0.5) / (2 + 2 ** 0.5))
     # con menos de 4 validos no hay IQR
     a3 = fv.agregar_valor_justo(lista[:2] + [lista[4]], None, 0.25, 100.0)
-    assert a3["modelos_outlier"] == [] and a3["fair_value"] == pytest.approx((550.0 + 102.0) / 2)
+    assert a3["modelos_outlier"] == [] and a3["fair_value"] == pytest.approx((2 ** 0.5 * 550.0 + 102.0) / (2 ** 0.5 + 1))
 
 
 def test_sin_familia_en_los_modelos_cae_al_promedio_simple():
@@ -377,17 +384,17 @@ def _entradas_ricas():
                ingresos_ltm=900.0, eps_ltm=6.0, bvps=25.0, caja=100.0, deuda_total=200.0, tasa_impositiva=0.2,
                capex_ltm=30.0, da_ltm=40.0, nwc_operativo=-20.0, gasto_interes_ltm=10.0, dividendo_anual=3.0, beta=1.0,
                hist_fcf=[70.0, 78.0, 86.0, 93.0, 100.0], hist_ingresos=[600.0, 680.0, 760.0, 830.0, 900.0],
-               hist_ebitda=[110.0, 120.0, 132.0, 146.0, 160.0], hist_eps=[3.5, 4.0, 4.7, 5.3, 6.0],
+               hist_ebitda=[110.0, 120.0, 132.0, 146.0, 160.0], hist_eps=[3.5, 4.0, 4.7, 5.3, 6.0], ocf_ltm=130.0,
                multiplos_hist={"pe": [14.0, 15.0, 16.0, 17.0, 18.0], "ev_ebitda": [8.0, 9.0, 10.0, 11.0, 12.0],
                                "ev_revenue": [1.5, 1.7, 1.9, 2.0, 2.2], "pb": [3.0, 3.2, 3.5, 3.8, 4.0],
-                               "p_fcf": [11.0, 12.0, 13.0, 14.0, 15.0]}, sector="Industrials", industria="Machinery")
+                               "p_fcf": [11.0, 12.0, 13.0, 14.0, 15.0], "ev_ocf": [7.0, 7.5, 8.0, 8.5, 9.0]}, sector="Industrials", industria="Machinery")
 
 
 def test_calcular_escenarios_estructura_y_sin_escenario_optimista():
     r = fv.calcular_escenarios(_entradas_ricas())
-    assert set(r) == {"medio", "pesimista", "modelos", "supuestos", "escenarios", "aviso"}
+    assert set(r) == {"medio", "pesimista", "modelos", "supuestos", "escenarios", "aviso", "rango_modelos", "piso_pesimista"}
     assert r["escenarios"] == ("medio", "pesimista") == fv.ESCENARIOS
-    assert len(r["modelos"]) == 15 and [m["id"] for m in r["modelos"]] == list(fv.IDS_MODELOS)
+    assert len(r["modelos"]) == 16 and [m["id"] for m in r["modelos"]] == list(fv.IDS_MODELOS)
     for m in r["modelos"]:
         assert {"id", "nombre", "familia", "aplicable", "motivo", "precio_medio", "precio_pesimista", "activo"} <= set(m)
     assert "optimista" not in json.dumps(r, default=str).lower() and "optimist" not in json.dumps(r, default=str).lower()
@@ -413,7 +420,7 @@ def test_el_consolidado_cambia_al_desactivar_modelos_en_ambos_escenarios():
     e = _entradas_ricas()
     todos = fv.calcular_escenarios(e)
     sin_dcf = fv.calcular_escenarios(e, modelos_activos=[i for i in fv.IDS_MODELOS if not i.startswith("dcf_")])
-    solo_mult = fv.calcular_escenarios(e, modelos_activos=["pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf"])
+    solo_mult = fv.calcular_escenarios(e, modelos_activos=["pe", "ev_ebitda", "ev_revenue", "ev_ocf", "pb", "p_fcf"])
     for esc in fv.ESCENARIOS:
         v = {round(x[esc]["fair_value"], 6) for x in (todos, sin_dcf, solo_mult)}
         assert len(v) == 3, esc

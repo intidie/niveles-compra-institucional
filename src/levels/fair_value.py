@@ -53,6 +53,23 @@ se renormaliza si una familia no tiene modelos). CAMBIO respecto de la version a
 Promedio simple, mediana, CV e incertidumbre (Baja/Media/Alta, con degradacion por pocas familias) se conservan como
 informacion complementaria. ``complementarias`` y ``dcf_inverso`` (escenario Medio) siguen disponibles.
 
+Ronda ADR / forward / ponderacion (cambios respecto de la ronda anterior)
+-------------------------------------------------------------------------
+* ADR (moneda de reporte != cotizacion): ``obtener_fx`` (yfinance ``{rep}{cot}=X``, cache 24 h, valida rango; ``validar_fx`` verifica
+  la direccion con marketCap/(netIncomeToCommon*FX) ~ trailingPE). Todo importe monetario (XBRL por ``unit``, ``info``, ``hist_*``,
+  ``serie_ttm``) se convierte con el FX VIGENTE unico (tambien los historicos: los multiplos historicos usan el FX actual; si la
+  moneda local se aprecio/deprecio mucho el multiplo pasado queda sesgado). Sin FX: "No aplica: moneda de reporte != cotizacion".
+  Ratio ADR = acciones de los estados / (marketCap/precio); entero >= 2 (a +-6 %) => ese ratio (TSM 5:1) y EPS/acciones pasan a
+  unidades de ADR; ~1 => 1:1; otro => 1 con aviso. Los estados ANUALES de los 20-F (us-gaap o IFRS) alimentan historia y multiplos
+  (``_extraer_xbrl_anual``); el LTM sale de ``info`` x FX. En IFRS sin etiquetas de deuda no hay multiplos EV historicos.
+* P/E con forward EPS (``_peso_forward``): el peso del P/E sobre ``forwardEps`` depende de r = trailing/forward de yfinance
+  (0 con r >= 0.55; 1 con r <= 0.35): es una MEZCLA de dos valoraciones (EPS forward descontado un anio a ke x min(multiplo,
+  benchmark sectorial)) para no pagar el crecimiento dos veces ni aplicar un multiplo GAAP historico a un EPS no-GAAP.
+* ``ev_ocf`` (EV/OCF, familia Multiplos, al final de ``MODELOS``): (OCF x multiplo + caja - deuda)/acciones; mismas reglas que los demas.
+* Consolidacion: pesos de familia ~ min(n_f, 9)^0.5 con piso 10 % (``pesos_familias_dinamicos``), n_f = modelos usados tras el IQR.
+* Contrato UI: ``min_52s``, ``max_52s``, ``analistas_*``, ``eps_forward``, ``fx_*``, ``ratio_adr`` en ``EntradasValoracion``;
+  ``rango_modelos`` y ``piso_pesimista`` en ``calcular_escenarios``.
+
 Limitaciones (visibles en la UI): muy sensible a WACC y g∞; el valor terminal domina los DCF; datos TTM de SEC EDGAR con
 rezago; no aplica bien a bancos/aseguradoras (EBITDA/FCF), ciclicas ni empresas sin beneficios; el techo de crecimiento
 de 42 % y de margen de 55 % del Medio pueden dar valores varias veces el precio en negocios de hipercrecimiento.
@@ -89,7 +106,7 @@ LYNCH_CRECIMIENTO_TOPE_PCT = 25.0      # tope del crecimiento (%) en Lynch
 GRAHAM_FACTOR = 22.5
 MIN_PUNTOS_MULTIPLO = 3                # instantaneas anuales minimas para fijar un multiplo objetivo historico
 ANIOS_HISTORIA = 5                     # anios de historia (instantaneas k=1..5; 6 puntos anuales incluyendo LTM)
-RANGOS_MULTIPLOS = {"pe": (6.0, 35.0), "ev_ebitda": (4.0, 25.0), "ev_revenue": (0.4, 12.0),
+RANGOS_MULTIPLOS = {"pe": (6.0, 35.0), "ev_ebitda": (4.0, 25.0), "ev_revenue": (0.4, 12.0), "ev_ocf": (4.0, 30.0),
                     "pb": (0.8, 12.0), "p_fcf": (6.0, 40.0)}
 DDM_RENDIMIENTO_MIN = 0.01             # dividendo/precio por debajo: el DDM no es informativo (dividendo simbolico)
 PB_NO_INFORMATIVO = 25.0               # P/B historico mediano por encima: el valor contable no informa (recompras)
@@ -97,10 +114,18 @@ HORIZONTES = {"5y": 5, "10y": 10}
 # Agregacion
 MIN_MODELOS_IQR = 4                    # con menos validos no se filtran outliers
 IQR_K = 1.5
+# Valla de valores EXTREMOS (far-out de Tukey, 3x IQR): se usa cuando la valla normal de 1.5x IQR excluiria mas de
+# MAX_FRAC_OUTLIERS de los modelos o >= MAX_FRAC_FAMILIA de una familia. Fundamento: la contaminacion por outliers
+# es una minoria aislada; si la valla de 1.5x descarta una fraccion grande o varios modelos hermanos (mismo WACC/g/crecimiento),
+# la distribucion es sesgada o bimodal (no hay "atipicos"), y solo los puntos far-out merecen exclusion.
+IQR_K_EXTREMO = 3.0
+MAX_FRAC_OUTLIERS = 0.20
+MAX_FRAC_FAMILIA = 0.50      # ... o si la valla excluye >= 50 % de los modelos validos de una misma familia (los pares 5y/10y co-ocurren: 2 de 6 no basta)
 MIN_MODELOS_CONFIABLE = 3              # menos modelos usados => incertidumbre Alta
 CV_BAJO, CV_ALTO = 0.15, 0.35
 NIVELES_INCERTIDUMBRE = ("Baja", "Media", "Alta")
 REZAGO_PUBLICACION_DIAS = 45           # igual que valuation_floors (evita look-ahead en multiplos historicos)
+R2_TENDENCIA = 0.75                    # R^2 de la recta sobre los ultimos anios >= esto con pendiente > 0 => tendencia, no ciclo
 VOL_FCF_ALTA = 0.30                    # CV (ddof=1) de la serie anual por encima del cual (y con ciclo) se normaliza el flujo
 MIN_INVERSIONES_CICLO = 2              # cambios de direccion minimos para llamar "ciclico" a una serie (distingue de tendencia)
 N_NORMALIZACION = 5                    # anios de la media que normaliza un flujo ciclico
@@ -155,18 +180,29 @@ PESO_MULTIPLO_PROPIO = 0.70            # el resto (0.30) es el benchmark sectori
 BENCHMARK_FECHA = "2026-11"
 # APROXIMACION fijada A MANO (no es un dato de mercado en vivo) de medianas sectoriales de largo plazo, fecha BENCHMARK_FECHA.
 BENCHMARK_SECTORIAL: dict[str, dict[str, float]] = {
-    "Technology": {"pe": 26.0, "ev_ebitda": 18.0, "ev_revenue": 6.0, "pb": 7.0, "p_fcf": 28.0},
-    "Healthcare": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 3.5, "pb": 4.0, "p_fcf": 22.0},
-    "Financial Services": {"pe": 13.0, "ev_ebitda": 10.0, "ev_revenue": 2.5, "pb": 1.4, "p_fcf": 12.0},
-    "Consumer Cyclical": {"pe": 21.0, "ev_ebitda": 13.0, "ev_revenue": 1.6, "pb": 4.5, "p_fcf": 22.0},
-    "Consumer Defensive": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 1.8, "pb": 4.5, "p_fcf": 21.0},
-    "Energy": {"pe": 12.0, "ev_ebitda": 6.0, "ev_revenue": 1.2, "pb": 1.8, "p_fcf": 11.0},
-    "Industrials": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 2.2, "pb": 4.0, "p_fcf": 22.0},
-    "Utilities": {"pe": 18.0, "ev_ebitda": 11.0, "ev_revenue": 2.6, "pb": 1.9, "p_fcf": 25.0},
-    "Real Estate": {"pe": 30.0, "ev_ebitda": 17.0, "ev_revenue": 7.0, "pb": 1.8, "p_fcf": 20.0},
-    "Basic Materials": {"pe": 16.0, "ev_ebitda": 9.0, "ev_revenue": 1.6, "pb": 2.0, "p_fcf": 16.0},
-    "Communication Services": {"pe": 19.0, "ev_ebitda": 11.0, "ev_revenue": 2.8, "pb": 3.0, "p_fcf": 17.0},
+    "Technology": {"pe": 26.0, "ev_ebitda": 18.0, "ev_revenue": 6.0, "pb": 7.0, "p_fcf": 28.0, "ev_ocf": 20.0},
+    "Healthcare": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 3.5, "pb": 4.0, "p_fcf": 22.0, "ev_ocf": 15.0},
+    "Financial Services": {"pe": 13.0, "ev_ebitda": 10.0, "ev_revenue": 2.5, "pb": 1.4, "p_fcf": 12.0, "ev_ocf": 10.0},
+    "Consumer Cyclical": {"pe": 21.0, "ev_ebitda": 13.0, "ev_revenue": 1.6, "pb": 4.5, "p_fcf": 22.0, "ev_ocf": 12.0},
+    "Consumer Defensive": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 1.8, "pb": 4.5, "p_fcf": 21.0, "ev_ocf": 14.0},
+    "Energy": {"pe": 12.0, "ev_ebitda": 6.0, "ev_revenue": 1.2, "pb": 1.8, "p_fcf": 11.0, "ev_ocf": 5.5},
+    "Industrials": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 2.2, "pb": 4.0, "p_fcf": 22.0, "ev_ocf": 14.0},
+    "Utilities": {"pe": 18.0, "ev_ebitda": 11.0, "ev_revenue": 2.6, "pb": 1.9, "p_fcf": 25.0, "ev_ocf": 8.0},
+    "Real Estate": {"pe": 30.0, "ev_ebitda": 17.0, "ev_revenue": 7.0, "pb": 1.8, "p_fcf": 20.0, "ev_ocf": 15.0},
+    "Basic Materials": {"pe": 16.0, "ev_ebitda": 9.0, "ev_revenue": 1.6, "pb": 2.0, "p_fcf": 16.0, "ev_ocf": 8.0},
+    "Communication Services": {"pe": 19.0, "ev_ebitda": 11.0, "ev_revenue": 2.8, "pb": 3.0, "p_fcf": 17.0, "ev_ocf": 10.0},
 }
+# Ponderacion DINAMICA de familias: w_f proporcional a min(n_f, N_CAP_FAMILIA)^EXP (n_f = modelos usados tras el IQR).
+# Con EXP = 0.5 una familia de 1 modelo pesa ~0.4x una de 6 (en vez de igual) y 6 DCF correlacionados no dominan como en
+# el promedio simple (6/12 = 50 %): (6, 5, 1) -> 41 % / 38 % / 17 %. Piso PESO_FAMILIA_MIN para toda familia presente.
+PESO_FAMILIA_EXPONENTE = 0.5
+N_CAP_FAMILIA = 9
+PESO_FAMILIA_MIN = 0.10
+# P/E con forward EPS: peso w del P/E sobre EPS forward segun r = trailing/forward (r bajo = trailing distorsionado, p. ej.
+# amortizacion de intangibles de una adquisicion, o hipercrecimiento): w = clip((R_INICIO - r)/(R_INICIO - R_TOTAL), 0, 1)
+PE_FWD_R_INICIO = 0.55
+PE_FWD_R_TOTAL = 0.35
+SESIONES_52S = 252
 # Cache en disco (solo local): version del codigo/esquema de las entradas; subirla invalida las entradas cacheadas
 def _version_codigo(base: str = "fv-esc-1") -> str:
     """Version = base + hash del codigo fuente de este modulo: cualquier cambio del motor/extraccion invalida el cache."""
@@ -208,13 +244,14 @@ MODELOS: tuple[tuple[str, str, str], ...] = (
     ("epv", "EPV (Greenwald)", "Valor"),
     ("graham", "Graham", "Valor"),
     ("lynch", "Lynch (PEG=1)", "Valor"),
+    ("ev_ocf", "EV/OCF", "Múltiplos"),     # nuevo (se agrega al final: los 15 ids anteriores conservan su orden)
 )
 IDS_MODELOS = tuple(m[0] for m in MODELOS)
 FAMILIAS = ("DCF", "Múltiplos", "Dividendos", "Valor")
 _META = {m[0]: m for m in MODELOS}
 # Modelos basados en EBITDA / FCF / flujos: no aplican a bancos y aseguradoras.
 MODELOS_NO_FINANCIERAS = frozenset(i for i in IDS_MODELOS if i.startswith("dcf_") or i in
-                                   ("ev_ebitda", "ev_revenue", "p_fcf", "epv"))
+                                   ("ev_ebitda", "ev_revenue", "ev_ocf", "p_fcf", "epv"))
 _RE_FINANCIERA = re.compile(r"bank|insurance|mortgage|capital markets|financial conglomerates|savings|thrift", re.I)
 _RE_CREDITO = re.compile(r"credit services", re.I)   # prestamistas de tarjetas/consumo (COF, AXP, SYF) salvo PROCESADORES_PAGO
 
@@ -290,6 +327,20 @@ class EntradasValoracion:
     # Serie TTM por cierre trimestral (para la serie historica del Valor Justo): lista de dicts con ``fecha`` y TTM de
     # ing, ebit, ebitda, fcf, eps, neto, da, capex, interes, impuesto, pre + saldos caja, deuda, patrimonio, acciones.
     serie_ttm: list[dict] = field(default_factory=list)
+    # --- Contrato para la UI / ADR (todo opcional) --------------------------------------------------------------------
+    eps_trailing_info: float | None = None # info["trailingEps"] (misma base que forwardEps: se usa para r = trailing/forward)
+    eps_forward: float | None = None       # info["forwardEps"] en la unidad del precio (P/E prioriza forward si trailing esta distorsionado)
+    min_52s: float | None = None           # minimo de las ultimas 252 sesiones del df (sin red)
+    max_52s: float | None = None
+    analistas_bajo: float | None = None    # targetLowPrice (moneda de cotizacion)
+    analistas_alto: float | None = None    # targetHighPrice
+    analistas_medio: float | None = None   # targetMeanPrice
+    analistas_mediana: float | None = None # targetMedianPrice
+    analistas_n: int | None = None         # numberOfAnalystOpinions
+    fx_a_cotizacion: float | None = None   # unidades de moneda de cotizacion por 1 de moneda de reporte (None = sin conversion)
+    fx_par: str | None = None              # p. ej. "EURUSD=X"
+    ratio_adr: float | None = None         # acciones ordinarias por unidad cotizada (TSM 5.0); None = 1:1 o sin dato
+    fx_historico: bool = False             # True si los multiplos historicos usan el FX diario de cada fecha
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -312,6 +363,7 @@ class ParametrosValoracion:
     pe_objetivo: float | None = None
     ev_ebitda_objetivo: float | None = None
     ev_revenue_objetivo: float | None = None
+    ev_ocf_objetivo: float | None = None
     pb_objetivo: float | None = None
     p_fcf_objetivo: float | None = None
     crecimiento_inicial: float | None = None   # solo DCF de FCF (lo usa ``dcf_inverso``); None -> historico
@@ -365,6 +417,11 @@ def es_ciclico(hist: list[float] | None) -> bool:
     if mu <= 0:
         return False
     cv = float(np.std(h, ddof=1)) / mu
+    x = np.arange(len(h), dtype=float)
+    y = np.log(h) if min(h) > 0 else np.asarray(h, dtype=float)       # crecimiento exponencial = recta en logaritmos
+    r2 = float(np.corrcoef(x, y)[0, 1] ** 2) if np.std(y) > 0 else 0.0
+    if r2 >= R2_TENDENCIA and h[-1] > h[0]:      # tendencia (con alguna caida), no ciclo: normalizar a la media infravaloraria
+        return False
     signos = [np.sign(b - a) for a, b in zip(h[:-1], h[1:]) if b != a]
     inversiones = sum(1 for a, b in zip(signos[:-1], signos[1:]) if a != b)
     return cv > VOL_FCF_ALTA and inversiones >= MIN_INVERSIONES_CICLO
@@ -739,8 +796,8 @@ def supuestos(entradas: Any, params: Any = None, escenario: str = "medio") -> di
         topes.append(f"margen FCF objetivo: mediana histórica {md['mediano'] * 100:.1f} % topada a "
                      f"{TOPE_MARGEN[escenario] * 100:.0f} %")
     out["multiplos"] = {k: multiplo_objetivo(k, e, p, escenario) for k in RANGOS_MULTIPLOS}
-    for k, nombre in (("pe", "P/E"), ("ev_ebitda", "EV/EBITDA"), ("ev_revenue", "EV/Ingresos"), ("pb", "P/B"),
-                      ("p_fcf", "P/FCF")):
+    for k, nombre in (("pe", "P/E"), ("ev_ebitda", "EV/EBITDA"), ("ev_revenue", "EV/Ingresos"), ("ev_ocf", "EV/OCF"),
+                      ("pb", "P/B"), ("p_fcf", "P/FCF")):
         if out["multiplos"][k]["tope"]:
             topes.append(f"{nombre} " + out["multiplos"][k]["tope"])
     cl = _crecimiento_lynch(e, escenario)
@@ -914,6 +971,21 @@ def _motivo_inconsistente(e: EntradasValoracion, *campos: str) -> str | None:
 
 
 
+def _peso_forward(eps: float | None, ef: float | None) -> float:
+    """Peso del P/E sobre EPS forward: 0 sin forward; 1 si el trailing es <= 0; si no, lineal en r = trailing/forward entre
+    ``PE_FWD_R_INICIO`` (0) y ``PE_FWD_R_TOTAL`` (1). Justificacion: un P/E objetivo calibrado sobre EPS GAAP trailing aplicado
+    a un EPS forward infla el valor (se paga el crecimiento dos veces), asi que el forward solo se usa cuando el trailing esta
+    claramente distorsionado (AVGO: r ~ 0.41 por la amortizacion de VMware) y, aun asi, con el multiplo acotado por el
+    benchmark sectorial y el EPS descontado un anio a ke. ``r`` usa trailing y forward de yfinance (misma base). Un crecimiento
+    sano (NVDA r ~ 0.56 -> w 0; AAPL/V/XOM r >= 0.72 -> 0) no se mueve; AVGO (r ~ 0.41) -> w ~ 0.7."""
+    if ef is None or ef <= 0:
+        return 0.0
+    if eps is None or eps <= 0:
+        return 1.0
+    r = eps / ef
+    return float(min(1.0, max(0.0, (PE_FWD_R_INICIO - r) / (PE_FWD_R_INICIO - PE_FWD_R_TOTAL))))
+
+
 def _modelo_multiplo(id_: str, clave: str, e: EntradasValoracion, p: ParametrosValoracion,
                      escenario: str = "medio") -> dict:
     inc = _motivo_inconsistente(e, *{"pe": ("eps_ltm",), "pb": ("bvps",)}.get(clave, ()))
@@ -926,11 +998,22 @@ def _modelo_multiplo(id_: str, clave: str, e: EntradasValoracion, p: ParametrosV
     extra = {"multiplo_objetivo": m, "topes": [f"{mo['tope']}"] if mo["tope"] else []}
     if clave == "pe":
         eps = _f(e.eps_ltm)
-        if eps is None:
+        ef = _f(e.eps_forward)
+        bm = mo.get("benchmark")
+        w = _peso_forward(_f(e.eps_trailing_info) or eps, ef) if bm is not None and mo.get("valor_sin_compresion") is not None else 0.0
+        if eps is None and w == 0.0:
             return _res(id_, motivo="EPS no disponible")
-        if eps <= 0:
+        if (eps is not None and eps <= 0) and w == 0.0:
             return _res(id_, motivo="EPS LTM negativo o cero")
-        return _res(id_, eps * m, **extra)
+        if w > 0.0:
+            ke = calcular_tasas(e, p, escenario)["ke"]
+            m_f = min(mo["valor_sin_compresion"], bm) * (1.0 + mo["compresion"])
+            v_f = ef / (1.0 + ke) * m_f
+            v_t = eps * m if eps is not None and eps > 0 else 0.0
+            extra["topes"] = list(extra["topes"]) + [f"P/E con forward EPS (peso {w:.0%}): EPS forward descontado 1 año a ke "
+                                                    f"x multiplo <= benchmark sectorial {bm:g}x"]
+            return _res(id_, (1.0 - w) * v_t + w * v_f, eps_forward_peso=w, **extra)
+        return _res(id_, eps * m, eps_forward_peso=0.0, **extra)
     if clave == "pb":
         bv = _f(e.bvps)
         if bv is None:
@@ -961,6 +1044,13 @@ def _modelo_multiplo(id_: str, clave: str, e: EntradasValoracion, p: ParametrosV
         if eb <= 0:
             return _res(id_, motivo="EBITDA LTM negativo o cero")
         return _res(id_, (eb * m + neto) / acc, **extra)  # type: ignore[operator]
+    if clave == "ev_ocf":
+        ocf = _f(e.ocf_ltm)
+        if ocf is None:
+            return _res(id_, motivo="flujo de caja operativo (OCF) no disponible")
+        if ocf <= 0:
+            return _res(id_, motivo="OCF LTM negativo o cero")
+        return _res(id_, (ocf * m + neto) / acc, **extra)  # type: ignore[operator]
     rev = _f(e.ingresos_ltm)  # ev_revenue
     if rev is None or rev <= 0:
         return _res(id_, motivo="ingresos no disponibles")
@@ -1098,7 +1188,7 @@ def calcular_modelos(entradas: Any, params: Any = None, escenario: str = "medio"
                 if id_.startswith("dcf_"):
                     _, anios, base = id_.split("_")
                     r = _modelo_dcf(id_, base, HORIZONTES[anios], e, p, tasas, escenario)
-                elif id_ in ("pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf"):
+                elif id_ in ("pe", "ev_ebitda", "ev_revenue", "ev_ocf", "pb", "p_fcf"):
                     r = _modelo_multiplo(id_, id_, e, p, escenario)
                 elif id_ == "ddm":
                     r = _modelo_ddm(e, p, tasas)
@@ -1131,12 +1221,29 @@ def clasificar_incertidumbre(cv: float | None, n_usados: int, n_grupos: int | No
 
 
 
+def pesos_familias_dinamicos(n_por_familia: dict[str, int]) -> dict[str, float]:
+    """Peso de cada familia presente: proporcional a ``min(n_f, N_CAP_FAMILIA) ** PESO_FAMILIA_EXPONENTE`` (n_f = modelos
+    usados), con piso ``PESO_FAMILIA_MIN``. Una familia con 1 modelo ya no pesa 1/3 como una con 6 DCF; y como el exponente
+    es < 1 tampoco se vuelve al promedio simple, donde 6 DCF correlacionados (mismo WACC/g/crecimiento) valdrian 50 %."""
+    raw = {g: float(min(n, N_CAP_FAMILIA)) ** PESO_FAMILIA_EXPONENTE for g, n in n_por_familia.items() if n > 0}
+    if not raw:
+        return {}
+    tot = sum(raw.values())
+    w = {g: r / tot for g, r in raw.items()}
+    bajos = [g for g in w if w[g] < PESO_FAMILIA_MIN]
+    if bajos and len(bajos) < len(w):
+        altos = [g for g in w if g not in bajos]
+        resto, tot_a = 1.0 - PESO_FAMILIA_MIN * len(bajos), sum(raw[g] for g in altos)
+        w = {**{g: PESO_FAMILIA_MIN for g in bajos}, **{g: resto * raw[g] / tot_a for g in altos}}
+    return w
+
+
 def agregar_valor_justo(resultados_modelos: list[dict], modelos_activos: list[str] | None = None,
                         margen_seguridad: float = MARGEN_SEGURIDAD_DEFECTO,
                         precio_actual: float | None = None) -> dict:
     """Consolida los modelos en un unico valor justo (funcion pura, sin red).
 
-    Pasos: filtra por ``modelos_activos`` (None = todos; lista vacia = ninguno) -> descarta no aplicables o precio <= 0
+    Pasos (la consolidacion usa ``pesos_familias_dinamicos``, no 1/3 fijo): filtra por ``modelos_activos`` (None = todos; lista vacia = ninguno) -> descarta no aplicables o precio <= 0
     -> con >= ``MIN_MODELOS_IQR`` validos excluye outliers (IQR) -> ``fair_value`` = PROMEDIO IGUALANDO FAMILIAS:
     media de cada grupo (DCF / Multiplos / Valor-Dividendos) y media de esas medias, es decir 1/3 cada una; si un
     grupo no tiene modelos usados se renormaliza entre los restantes (``pesos_familias``). Si algun modelo no trae
@@ -1161,13 +1268,29 @@ def agregar_valor_justo(resultados_modelos: list[dict], modelos_activos: list[st
         else:
             desactivados.append(r["id"])
     outliers: list[str] = []
+    valla = None
     usados = dict(validos)
     if len(validos) >= MIN_MODELOS_IQR:
         vals = np.array(list(validos.values()), dtype=float)
         q1, q3 = np.percentile(vals, [25, 75])
-        ancho = max(IQR_K * (q3 - q1), IQR_PISO_REL * float(np.median(vals)))
-        lo, hi = q1 - ancho, q3 + ancho
-        outliers = [k for k, v in validos.items() if v < lo or v > hi]
+        fam_de = {r["id"]: r.get("familia") for r in resultados}
+
+        def fuera(k_iqr):
+            ancho = max(k_iqr * (q3 - q1), IQR_PISO_REL * float(np.median(vals)))
+            return [k for k, v in validos.items() if v < q1 - ancho or v > q3 + ancho]
+        outliers = fuera(IQR_K)
+        g_ = lambda k: GRUPOS_FAMILIA.get(fam_de.get(k), fam_de.get(k))  # noqa: E731
+        n_fam, x_fam = {}, {}
+        for k in validos:
+            n_fam[g_(k)] = n_fam.get(g_(k), 0) + 1
+        for k in outliers:
+            x_fam[g_(k)] = x_fam.get(g_(k), 0) + 1
+        valla = IQR_K
+        if len(outliers) >= 2 and (len(outliers) > MAX_FRAC_OUTLIERS * len(validos)
+                                   or any(f_ is not None and n_fam[f_] >= 3 and n >= MAX_FRAC_FAMILIA * n_fam[f_]
+                                          for f_, n in x_fam.items())):
+            valla = IQR_K_EXTREMO                   # distribucion sesgada/bimodal: solo se excluyen los far-out
+            outliers = fuera(IQR_K_EXTREMO)
         usados = {k: v for k, v in validos.items() if k not in outliers}
     fam_de = {r["id"]: r.get("familia") for r in resultados}
     familias = [] if any(fam_de.get(k) is None for k in usados) else sorted({GRUPOS_FAMILIA.get(fam_de[k], fam_de[k]) for k in usados},
@@ -1179,10 +1302,11 @@ def agregar_valor_justo(resultados_modelos: list[dict], modelos_activos: list[st
     base = {"fair_value": None, "upside_pct": None, "margin_of_safety_price": None, "incertidumbre": "Alta",
             "cv": None, "cv_prefiltro": cv_pre, "n_validos": len(validos), "n_usados": len(usados),
             "modelos_usados": list(usados), "familias_usadas": familias,
-            "modelos_outlier": outliers, "modelos_desactivados": desactivados,
+            "modelos_outlier": outliers, "valla_iqr_k": valla, "modelos_desactivados": desactivados,
             "modelos_no_aplicables": no_aplicables, "margen_seguridad": margen_seguridad,
             "precio_actual": _f(precio_actual), "motivo": None, "rango": None, "metodo": None,
-            "promedio_simple": None, "mediana": None, "submedias": {}, "pesos_familias": {}}
+            "promedio_simple": None, "mediana": None, "submedias": {}, "pesos_familias": {}, "n_por_familia": {},
+            "rango_modelos": {"min": None, "max": None, "n": 0}}
     if not usados:
         sin_activos = activos is not None and not any(r["id"] in activos for r in resultados)
         base["motivo"] = ("ningún modelo activo" if sin_activos
@@ -1199,11 +1323,14 @@ def agregar_valor_justo(resultados_modelos: list[dict], modelos_activos: list[st
         for k, val in usados.items():
             por_grupo.setdefault(GRUPOS_FAMILIA.get(fam_de[k], fam_de[k]), []).append(val)
         sub = {g: float(np.mean(por_grupo[g])) for g in GRUPOS if g in por_grupo}
-        fv_ = float(np.mean(list(sub.values())))
-        base.update(metodo="igualacion_familias", submedias=sub, pesos_familias={g: 1.0 / len(sub) for g in sub})
+        n_f = {g: len(por_grupo[g]) for g in sub}
+        pesos = pesos_familias_dinamicos(n_f)
+        fv_ = float(sum(pesos[g] * sub[g] for g in sub))
+        base.update(metodo="familias_ponderadas", submedias=sub, pesos_familias=pesos, n_por_familia=n_f)
     else:
         fv_ = mu
         base.update(metodo="promedio_simple")
+    base["rango_modelos"] = {"min": float(v.min()), "max": float(v.max()), "n": len(usados)}
     base.update(fair_value=fv_, cv=cv, incertidumbre=clasificar_incertidumbre(cv, len(usados), n_grupos),
                 promedio_simple=mu, mediana=float(np.median(v)),
                 margin_of_safety_price=fv_ * (1.0 - margen_seguridad), rango=(float(v.min()), float(v.max())),
@@ -1349,6 +1476,8 @@ def calcular_escenarios(entradas: Any, params: Any = None, modelos_activos: list
                         "modo": e.modo, "anios_historia": e.anios_historia}
     out["escenarios"] = ESCENARIOS
     out["aviso"] = AVISO_ESCENARIOS
+    out["rango_modelos"] = out["medio"]["rango_modelos"]      # {"min","max","n"} de los modelos usados del Medio
+    out["piso_pesimista"] = out["pesimista"]["fair_value"]
     return out
 
 
@@ -1513,7 +1642,10 @@ def _deuda_serie(facts) -> pd.Series:
     return pd.Series(vals, dtype=float).sort_index()
 
 
-def _acciones_serie(facts, splits, conceptos=(_ACCIONES_DIL,)) -> pd.Series:
+_ACCIONES_IFRS = "ifrs-full:WeightedAverageShares"
+
+
+def _acciones_serie(facts, splits, conceptos=(_ACCIONES_DIL, _ACCIONES_IFRS)) -> pd.Series:
     """Acciones promedio ponderado por trimestre (y anual como respaldo), ajustadas por splits posteriores.
 
     ``conceptos`` por prioridad: con (diluido, basico) el basico solo rellena las fechas en que el diluido falta (p. ej.
@@ -1569,7 +1701,7 @@ def _precio_sin_ajuste_dividendos(df: pd.DataFrame) -> pd.Series:
 
 
 def _instantaneas_multiplos(precio_raw: pd.Series, eps_q, fcf_q, ebitda_q, rev_q, sh_q, caja, deuda, equity,
-                            k_max: int = ANIOS_HISTORIA) -> dict:
+                            k_max: int = ANIOS_HISTORIA, ocf_q: pd.Series | None = None) -> dict:
     """Multiplos propios en k = 1..``k_max`` anios atras (precio 45 dias despues del cierre del periodo)."""
     out: dict[str, list[float]] = {k: [] for k in RANGOS_MULTIPLOS}
     for k in range(k_max, 0, -1):
@@ -1582,7 +1714,8 @@ def _instantaneas_multiplos(precio_raw: pd.Series, eps_q, fcf_q, ebitda_q, rev_q
             px = px_en(a_eps[1])
             if px:
                 out["pe"].append(px / a_eps[0])
-        for clave, serie in (("p_fcf", fcf_q), ("ev_ebitda", ebitda_q), ("ev_revenue", rev_q)):
+        for clave, serie in (("p_fcf", fcf_q), ("ev_ebitda", ebitda_q), ("ev_revenue", rev_q),
+                             ("ev_ocf", ocf_q if ocf_q is not None else pd.Series(dtype=float))):
             a = _anual(serie, k)
             if not a or a[0] <= 0:
                 continue
@@ -1788,6 +1921,57 @@ def _crecimientos_forward(e: EntradasValoracion, info: dict) -> None:
         e.fuentes["crec_forward_beneficios"] = "yfinance info (earningsGrowth)"
 
 
+def _campos_mercado(e: EntradasValoracion, df, info: dict) -> None:
+    """52 semanas (ultimas ``SESIONES_52S`` sesiones del df, sin red), objetivos de analistas y forward EPS de ``info``.
+
+    Los objetivos de analistas de yfinance vienen en la moneda de COTIZACION (verificado con ASML/TSM/NVO); si algun dia
+    salieran en la de reporte (cociente objetivo/precio fuera de [0.2, 5] y valido tras el FX) se convierten."""
+    try:
+        if df is not None and len(df):
+            cola = df.tail(SESIONES_52S)
+            lo = cola["Low"] if "Low" in cola.columns else cola["Close"]
+            hi = cola["High"] if "High" in cola.columns else cola["Close"]
+            e.min_52s, e.max_52s = _f(lo.min()), _f(hi.max())
+    except Exception:  # noqa: BLE001
+        pass
+    px = _f(e.precio)
+    fx = _f(e.fx_a_cotizacion)
+
+    def objetivo(clave):
+        v = _f(info.get(clave))
+        if v is None or v <= 0:
+            return None
+        if px and fx and not 0.2 <= v / px <= 5.0 and 0.2 <= v * fx / px <= 5.0:
+            return v * fx
+        return v
+    e.analistas_bajo, e.analistas_alto = objetivo("targetLowPrice"), objetivo("targetHighPrice")
+    e.analistas_medio, e.analistas_mediana = objetivo("targetMeanPrice"), objetivo("targetMedianPrice")
+    n = _f(info.get("numberOfAnalystOpinions"))
+    e.analistas_n = int(n) if n is not None and n > 0 else None
+    et = _f(info.get("trailingEps"))
+    if et is not None and not e.moneda_conflicto:
+        e.eps_trailing_info = _eps_en_unidad_del_precio(et, info.get("trailingPE"), px, fx, e.ratio_adr)
+    ef = _f(info.get("forwardEps"))
+    if ef is not None and not e.moneda_conflicto:
+        e.eps_forward = _eps_en_unidad_del_precio(ef, info.get("forwardPE"), px, fx, e.ratio_adr)
+        if e.eps_forward is not None:
+            e.fuentes["eps_forward"] = "yfinance info (forwardEps)"
+
+
+def _eps_en_unidad_del_precio(valor: float, multiplo: Any, px: float | None, fx: float | None, ratio: float | None) -> float | None:
+    """Valor por accion de ``info`` en la unidad del precio cotizado. Si precio/valor coincide con el multiplo que da Yahoo
+    (+-8 %) ya esta en la unidad del precio (caso ADR: Yahoo ya lo expresa por ADR en USD); si no y hay FX, se convierte
+    ``valor * fx * ratio_adr`` (moneda de reporte por accion ordinaria -> unidad cotizada)."""
+    v, m = _f(valor), _f(multiplo)
+    if v is None:
+        return None
+    if not fx or not px:
+        return v
+    if m and v > 0 and abs(px / v / m - 1.0) <= 0.08:
+        return v
+    return v * fx * (ratio or 1.0)
+
+
 def _ultima_fecha(df) -> str | None:
     try:
         return str(pd.Timestamp(df.index[-1]).date())
@@ -1801,7 +1985,7 @@ def _clave_entradas(ticker: str, anios: int, df) -> str:
 
 def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | None = None,
                      facts: pd.DataFrame | None = None, modo: str | None = None, anios: int | None = None,
-                     rf: float | None = None, usar_cache: bool = True) -> EntradasValoracion:
+                     rf: float | None = None, usar_cache: bool = True, fx_fetch: Any = None) -> EntradasValoracion:
     """Arma las entradas UNA vez (sin peticiones a yfinance salvo ^TNX; EDGAR solo si no se pasa ``facts``).
 
     ``modo``: "local" (hasta ``ANIOS_LOCAL`` = 10 anios fiscales + TTM, cache SQLite en disco) o "nube" (``ANIOS_NUBE`` = 3
@@ -1826,6 +2010,7 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
                 e.beta = _f(info.get("beta"))
             e.rf = rf if rf is not None else obtener_rf()
             _crecimientos_forward(e, info)
+            _campos_mercado(e, df, info)
             e.fuentes["cache"] = "cache local en disco (entradas)"
             return e
     e = EntradasValoracion(ticker=ticker, sector=info.get("sector"), industria=info.get("industry"), modo=modo,
@@ -1833,10 +2018,23 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
     fu, av = e.fuentes, e.avisos
     cot, rep_ = info.get("currency"), info.get("financialCurrency")
     e.moneda_cotizacion, e.moneda_reporte = (str(cot) if cot else None), (str(rep_) if rep_ else None)
+    sq = None
     if cot and rep_ and str(cot) != str(rep_):
-        e.moneda_conflicto = f"moneda de reporte ({rep_}) ≠ cotización ({cot})"
-        av.append(f"{e.moneda_conflicto}: los fundamentales de yfinance NO se usan (no hay conversión FX); solo se "
-                  f"usan los de SEC EDGAR si están en la moneda del precio")
+        fx = obtener_fx(str(rep_), str(cot), fetch=fx_fetch)
+        if fx is not None:
+            fx, nota_fx = validar_fx(info, fx)
+            e.fx_a_cotizacion, e.fx_par = fx, f"{rep_}{cot}=X"
+            av.append(f"moneda de reporte ({rep_}) ≠ cotización ({cot}): importes convertidos con el FX vigente "
+                      f"{e.fx_par} = {fx:g} (FX único: también los históricos; ver docstring)")
+            if nota_fx:
+                av.append(nota_fx)
+            mc = _f(info.get("marketCap"))
+            px0 = _f(df["Close"].iloc[-1]) if df is not None and not df.empty and "Close" in df.columns else None
+            sq = mc / px0 if mc and px0 else None
+        else:
+            e.moneda_conflicto = f"moneda de reporte ({rep_}) ≠ cotización ({cot})"
+            av.append(f"{e.moneda_conflicto}: FX no disponible; los fundamentales de yfinance NO se usan (sin conversión); "
+                      f"solo se usan los de SEC EDGAR si están en la moneda del precio")
     if df is not None and not df.empty and "Close" in df.columns:
         e.precio = _f(df["Close"].iloc[-1])
     e.beta = _f(info.get("beta"))
@@ -1859,13 +2057,15 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
     if facts is not None:
         try:
             _extraer_xbrl(e, facts, splits, df, anios,
-                          info.get("sharesOutstanding") or info.get("impliedSharesOutstanding"))
+                          info.get("sharesOutstanding") or info.get("impliedSharesOutstanding"), sq)
         except Exception as ex:  # noqa: BLE001
             av.append(f"XBRL incompleto ({type(ex).__name__}: {ex}): se usa yfinance donde se pueda")
             edgar_ok = False
-    _completar_con_info(e, info, df)
+    _completar_con_info(e, info, df, sq)
+    _anexar_ltm_a_historia_anual(e)
     _validar_por_accion(e)
     _crecimientos_forward(e, info)
+    _campos_mercado(e, df, info)
     e.rf = rf if rf is not None else obtener_rf()
     if e.rf is not None:
         fu["rf"] = "^TNX (yfinance), cache 24 h"
@@ -1895,20 +2095,306 @@ def _validar_por_accion(e: EntradasValoracion) -> None:
 
 
 
+# --- Moneda de reporte != cotizacion (ADR): FX, conversion y ratio ADR ------------------------------------------------
+FX_RANGO = (1e-5, 1e5)
+_FX_MEM: dict[str, tuple[float, float | None]] = {}
+_FX_TTL_FALLO = 300.0
+FX_TOL_PE = 0.30            # tolerancia de la verificacion de direccion del FX con el P/E de Yahoo
+ADR_TOL = 0.06              # el cociente acciones de los estados / acciones cotizadas debe estar a +-6 % de un entero para ser un ratio
+
+
+def normalizar_fx(valor: Any) -> float | None:
+    """FX valido (finito, > 0 y dentro de ``FX_RANGO``) o None."""
+    v = _f(valor)
+    return v if v is not None and FX_RANGO[0] <= v <= FX_RANGO[1] else None
+
+
+def _descargar_fx(par: str) -> float | None:
+    import yfinance as yf
+    h = yf.Ticker(par).history(period="5d")
+    c = h["Close"].dropna()
+    return float(c.iloc[-1]) if len(c) else None
+
+
+def obtener_fx(moneda_reporte: str, moneda_cotizacion: str, fetch: Any = None, usar_cache: bool = True) -> float | None:
+    """Unidades de ``moneda_cotizacion`` por 1 de ``moneda_reporte`` (yfinance ``f"{rep}{cot}=X"``, p. ej. EURUSD=X = USD por
+    EUR). Cache 24 h (memoria; disco solo en local, igual que ^TNX). None si no esta disponible o no es valido: el motor
+    conserva entonces el comportamiento "No aplica: moneda de reporte != cotizacion"."""
+    import time
+    from src.reporting import cache_local
+    par = f"{moneda_reporte}{moneda_cotizacion}=X"
+    ahora = time.time()
+    if usar_cache:
+        m = _FX_MEM.get(par)
+        if m and ahora - m[0] < (cache_local.TTL_POR_TIPO["rf"] if m[1] is not None else _FX_TTL_FALLO):
+            return m[1]
+        previo = normalizar_fx(cache_local.obtener(f"fx:{par}", VERSION_CODIGO))
+        if previo is not None:
+            _FX_MEM[par] = (ahora, previo)
+            return previo
+    try:
+        crudo = (fetch or _descargar_fx)(par)
+    except Exception:  # noqa: BLE001
+        crudo = None
+    v = normalizar_fx(crudo)
+    if usar_cache:
+        _FX_MEM[par] = (ahora, v)
+        if v is not None:
+            cache_local.guardar(f"fx:{par}", v, "rf", version=VERSION_CODIGO)
+    return v
+
+
+def validar_fx(info: dict, fx: float) -> tuple[float, str | None]:
+    """Verifica la DIRECCION del FX con la propia consistencia de Yahoo: ``marketCap / (netIncomeToCommon * fx)`` debe parecerse
+    a ``trailingPE`` (+-``FX_TOL_PE``). Si solo coincide con el FX invertido se corrige (con aviso); si no se puede verificar se
+    conserva (con nota)."""
+    ni, mc, pe = _f(info.get("netIncomeToCommon")), _f(info.get("marketCap")), _f(info.get("trailingPE"))
+    if not (ni and ni > 0 and mc and mc > 0 and pe and pe > 0):
+        return fx, "FX no verificable con el P/E de Yahoo (faltan netIncomeToCommon/marketCap/trailingPE)"
+    ok = lambda f: abs(mc / (ni * f) / pe - 1.0) <= FX_TOL_PE  # noqa: E731
+    if ok(fx):
+        return fx, None
+    if ok(1.0 / fx):
+        return 1.0 / fx, f"FX {fx:g} con direccion invertida: se usa {1.0 / fx:g} (verificado con el P/E de Yahoo)"
+    return fx, "FX no consistente con el P/E de Yahoo (+-30 %): se conserva el de mercado"
+
+
+def _convertir_facts(facts: pd.DataFrame, fx: float, rep: str | None, cot: str | None) -> pd.DataFrame:
+    """Convierte a la moneda de cotizacion los hechos monetarios. Con columna ``unit`` solo se convierten los de la moneda de
+    reporte (los que ya vienen en la de cotizacion, p. ej. la traduccion de conveniencia en USD de un 20-F, se respetan y
+    prevalecen sobre su version en moneda local para el mismo concepto y periodo). Sin ``unit`` se asume moneda de reporte
+    salvo los conceptos de acciones. FX unico (vigente): los importes historicos usan el tipo de cambio ACTUAL."""
+    f = facts.copy().reset_index(drop=True)
+    if "unit" in f.columns:
+        mon = f["unit"].astype(str).str.extract(r"^([A-Z]{3})(?:$|[ /])")[0].to_numpy()
+        clave = (f["concept"].astype(str) + "|" + f["period_start"].astype(str) + "|" + f["period_end"].astype(str))
+        k_cot = set(clave[mon == cot])
+        dup = (mon == rep) & clave.isin(k_cot).to_numpy()
+        f, mon = f[~dup].copy(), mon[~dup]
+        es_rep = mon == rep
+        f.loc[es_rep, "numeric_value"] = f.loc[es_rep, "numeric_value"].to_numpy() * fx
+        f.loc[es_rep, "unit"] = cot
+        return f
+    no_monetario = f["concept"].astype(str).str.contains("Shares|NumberOfShares|WeightedAverageNumber", regex=True)
+    f.loc[~no_monetario, "numeric_value"] = f.loc[~no_monetario, "numeric_value"] * fx
+    return f
+
+
+def _ratio_adr(acc_estados: float | None, acc_cotizadas: float | None) -> tuple[float, str | None]:
+    """Ratio ADR = acciones de los estados / acciones cotizadas (``marketCap/precio``). Entero >= 2 (a +-6 %) => ese ratio
+    (TSM: 1 ADR = 5 ordinarias); ~1 => 1:1 (ASML, NVO); otro valor (clases de acciones, datos desfasados) => 1 con aviso."""
+    if not acc_estados or not acc_cotizadas or acc_estados <= 0 or acc_cotizadas <= 0:
+        return 1.0, None
+    r = acc_estados / acc_cotizadas
+    if r >= 1.5 and abs(r / round(r) - 1.0) <= ADR_TOL:
+        return float(round(r)), f"ratio ADR {round(r)}:1 (acciones de los estados {acc_estados:,.0f} / acciones cotizadas {acc_cotizadas:,.0f})"
+    if 1.0 - ADR_TOL <= r <= 1.0 + ADR_TOL:
+        return 1.0, None
+    return 1.0, (f"ratio acciones estados/cotizadas = {r:.2f} (no entero): se asume 1:1; revisar clases de acciones")
+
+
+def _fijar_ratio_adr(e: EntradasValoracion, facts: pd.DataFrame, splits, sq: float | None) -> float:
+    """Deriva el ratio ADR (solo con moneda de reporte distinta de la de cotizacion o ya conocido) y lo anota."""
+    if not e.fx_a_cotizacion or not sq:
+        return float(e.ratio_adr or 1.0)
+    s = _acciones_serie(facts, splits)
+    ref = float(s.iloc[-1]) if not s.empty else _acciones_portada(facts, facts["period_end"].max())
+    r, nota = _ratio_adr(ref, sq)
+    if nota:
+        e.avisos.append(nota)
+    if r != 1.0:
+        e.ratio_adr = r
+    return r
+
+
+_CONC_ANUAL = {
+    "rev": _REV + ["ifrs-full:Revenue", "ifrs-full:RevenueFromContractsWithCustomers"],
+    "ocf": _OCF + ["ifrs-full:CashFlowsFromUsedInOperatingActivities"],
+    "capex": _CAPEX + ["ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
+                       "ifrs-full:PurchaseOfPropertyPlantAndEquipment"],
+    "ebit": _EBIT + ["ifrs-full:ProfitLossFromOperatingActivities"],
+    "da": _DA + ["ifrs-full:DepreciationAndAmortisationExpense", "ifrs-full:DepreciationExpense"],
+    "eps": _EPS + ["ifrs-full:DilutedEarningsLossPerShare"],
+    "neto": _NETO + ["ifrs-full:ProfitLossAttributableToOwnersOfParent", "ifrs-full:ProfitLoss"],
+    "imp": _IMPUESTO + ["ifrs-full:IncomeTaxExpenseContinuingOperations"],
+    "pre": _ANTES_IMP + ["ifrs-full:ProfitLossBeforeTax"],
+}
+_CONC_INST = {
+    "equity": _EQUITY + ["ifrs-full:EquityAttributableToOwnersOfParent", "ifrs-full:Equity"],
+    "caja": _CAJA_EFECTIVO + ["ifrs-full:CashAndCashEquivalents"],
+}
+
+
+def _serie_anual(facts, conceptos, splits=None, ajusta=False) -> pd.Series:
+    """Serie ANUAL (duracion 350-380 dias; indexada por cierre del ejercicio) del primer concepto disponible en cada fecha."""
+    vf = _vf()
+    out: dict = {}
+    for c in reversed(conceptos):
+        s = vf._serie_concepto(facts, c, "duration", splits, ajusta)
+        if s.empty:
+            continue
+        s = s[(s["dur"] >= 350) & (s["dur"] <= 380)]
+        out.update(s.set_index("period_end")["numeric_value"].to_dict())
+    return pd.Series(out, dtype=float).sort_index() if out else pd.Series(dtype=float)
+
+
+def _anexar_ltm_a_historia_anual(e: EntradasValoracion) -> None:
+    """Emisores solo anuales (20-F): el ultimo ejercicio puede tener > 200 dias (hasta ~2 anios en datos viejos) mientras el LTM de
+    ``info`` es actual. Se anexa el LTM como ultimo punto de las series (crecimiento, momentum, ciclo y medianas de margen ven el
+    dato mas reciente) y se alinean capex y D&A con los de ``info`` (OCF - FCF; EBITDA - EBIT) en vez de los del ultimo ejercicio."""
+    if e.fuentes.get("historia") != "anual" or not e.fecha_ltm:
+        return
+    if (pd.Timestamp.now() - pd.Timestamp(e.fecha_ltm)).days <= 200:
+        return
+    if e.ocf_ltm is not None and e.fcf_ltm is not None and e.ocf_ltm > e.fcf_ltm and "anual" in e.fuentes.get("capex_ltm", ""):
+        e.capex_ltm, e.fuentes["capex_ltm"] = e.ocf_ltm - e.fcf_ltm, "yfinance info (OCF - FCF)"
+    if e.ebitda_ltm is not None and e.ebit_ltm is not None and e.ebitda_ltm > e.ebit_ltm and "anual" in e.fuentes.get("da_ltm", ""):
+        e.da_ltm, e.fuentes["da_ltm"] = e.ebitda_ltm - e.ebit_ltm, "yfinance info (EBITDA - EBIT)"
+    for hist, ltm in (("hist_ingresos", e.ingresos_ltm), ("hist_fcf", e.fcf_ltm), ("hist_ebitda", e.ebitda_ltm), ("hist_eps", e.eps_ltm)):
+        if getattr(e, hist) and ltm is not None:
+            getattr(e, hist).append(float(ltm))
+    n = len(e.hist_fechas)
+    for hist, ltm in (("hist_ebit", e.ebit_ltm), ("hist_neto", e.neto_ltm), ("hist_ocf", e.ocf_ltm), ("hist_capex", e.capex_ltm)):
+        if len(getattr(e, hist)) == n:
+            getattr(e, hist).append(ltm)
+    e.hist_fechas.append(str(pd.Timestamp.now().date()))
+    e.avisos.append("historia anual + LTM de yfinance como ultimo punto (el ultimo ejercicio XBRL tiene > 200 dias)")
+
+
+def _extraer_xbrl_anual(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios: int, r_adr: float,
+                        sq: float | None) -> None:
+    """Emisores que solo presentan ESTADOS ANUALES (20-F, us-gaap o IFRS): historia anual y multiplos propios desde el XBRL
+    (ya convertido a la moneda del precio y con el ratio ADR aplicado al EPS y a las acciones). El LTM lo completa yfinance
+    ``info`` (mas reciente: los 20-F llegan con hasta un anio de rezago). Sin deuda en IFRS los multiplos EV no se calculan."""
+    av, fu = e.avisos, e.fuentes
+    ser = {k: _serie_anual(facts, c, splits, k == "eps") for k, c in _CONC_ANUAL.items()}
+    rev, ocf = ser["rev"], ser["ocf"]
+    base = rev if not rev.empty else ocf
+    if base.empty:
+        av.append("XBRL anual sin ingresos ni OCF: se usa yfinance donde se pueda")
+        return
+    fechas = list(base.index[-(anios + 1):])
+    e.fecha_ltm = str(fechas[-1].date())
+    fu["historia"] = "anual"
+    ser["eps"] = ser["eps"] * r_adr
+
+    def en(s, d):
+        return _valor_en(s, d, 20) if s is not None and not s.empty else None
+    cx = {d: abs(en(ser["capex"], d)) for d in fechas if en(ser["capex"], d) is not None}
+    fcf = {d: en(ocf, d) - cx[d] for d in fechas if en(ocf, d) is not None and d in cx}
+    ebitda = {d: en(ser["ebit"], d) + en(ser["da"], d) for d in fechas if en(ser["ebit"], d) is not None and en(ser["da"], d) is not None}
+    e.hist_fechas = [str(d.date()) for d in fechas]
+    e.hist_ingresos = [v for v in (en(rev, d) for d in fechas) if v is not None]
+    e.hist_fcf = [fcf[d] for d in fechas if d in fcf]
+    e.hist_ebitda = [ebitda[d] for d in fechas if d in ebitda]
+    e.hist_eps = [v for v in (en(ser["eps"], d) for d in fechas) if v is not None]
+    e.hist_ocf = [en(ocf, d) for d in fechas]
+    e.hist_ebit = [en(ser["ebit"], d) for d in fechas]
+    e.hist_neto = [en(ser["neto"], d) for d in fechas]
+    e.hist_capex = [cx.get(d) for d in fechas]
+    if e.capex_ltm is None and cx.get(fechas[-1]) is not None:     # proporciones capex/D&A del ultimo ejercicio (para el DCF por EBITDA)
+        e.capex_ltm, fu["capex_ltm"] = cx[fechas[-1]], "XBRL anual (ultimo ejercicio)"
+    if e.da_ltm is None and en(ser["da"], fechas[-1]) is not None:
+        e.da_ltm, fu["da_ltm"] = en(ser["da"], fechas[-1]), "XBRL anual (ultimo ejercicio)"
+    t_i, t_p = en(ser["imp"], fechas[-1]), en(ser["pre"], fechas[-1])
+    if t_i is not None and t_p and t_p > 0 and e.tasa_impositiva is None:
+        e.tasa_impositiva = _clip(t_i / t_p, 0.0, TASA_IMPOSITIVA_MAX)
+        fu["tasa_impositiva"] = "XBRL anual (impuesto / utilidad antes de impuestos)"
+    inst = {k: pd.Series({r["period_end"]: r["numeric_value"] for _, r in
+                          _serie_inst(facts, c).iterrows()}, dtype=float).sort_index() for k, c in _CONC_INST.items()}
+    shs = _acciones_serie(facts, splits)
+    shs = shs / r_adr if not shs.empty else shs
+    caja_s, deuda_s = _caja_serie(facts), _deuda_serie(facts)
+    eq = _asof(inst["equity"], fechas[-1], 400)
+    if eq is not None:
+        e.patrimonio = eq
+        acc = sq or (_asof(shs, fechas[-1], 400))
+        if acc:
+            e.bvps = eq / acc
+            fu["bvps"] = "XBRL anual (patrimonio / acciones cotizadas)"
+    # multiplos propios (snapshots anuales; precio sin ajuste por dividendos a +45 dias del cierre)
+    if df is not None and not df.empty:
+        idx = pd.DatetimeIndex(df.index)
+        px = _precio_sin_ajuste_dividendos(df)
+        px.index = idx.tz_localize(None) if idx.tz is not None else idx
+        mh: dict[str, list[float]] = {k: [] for k in RANGOS_MULTIPLOS}
+        for d in fechas:
+            f = d + pd.Timedelta(days=REZAGO_PUBLICACION_DIAS)
+            sx = px[px.index <= f]
+            if sx.empty or f > px.index[-1] or (f - sx.index[-1]).days > 10:
+                continue
+            p_ = float(sx.iloc[-1])
+            sh_d = _asof(shs, d, 400) or sq
+            eps_d, fcf_d, ocf_d, eq_d = en(ser["eps"], d), fcf.get(d), en(ocf, d), _asof(inst["equity"], d, 400)
+            if eps_d and eps_d > 0:
+                mh["pe"].append(p_ / eps_d)
+            if sh_d:
+                cap = p_ * sh_d
+                if fcf_d and fcf_d > 0:
+                    mh["p_fcf"].append(cap / fcf_d)
+                if eq_d and eq_d > 0:
+                    mh["pb"].append(cap / eq_d)
+                c_d, d_d = _asof(caja_s, d, 400), _asof(deuda_s, d, 400)      # solo us-gaap: sin deuda IFRS no hay EV
+                if c_d is not None and d_d is not None:
+                    ev = cap + d_d - c_d
+                    for clave, val in (("ev_ebitda", ebitda.get(d)), ("ev_revenue", en(rev, d)), ("ev_ocf", ocf_d)):
+                        if val and val > 0:
+                            mh[clave].append(ev / val)
+        e.multiplos_hist = mh
+    av.append("estados ANUALES (sin trimestres): historia y multiplos desde el XBRL anual; LTM desde yfinance info")
+
+
+def _serie_inst(facts, conceptos) -> pd.DataFrame:
+    vf = _vf()
+    for c in conceptos:
+        s = vf._serie_concepto(facts, c, "instant")
+        if not s.empty:
+            return s
+    return pd.DataFrame(columns=["period_end", "numeric_value"])
+
+
+_AMORT_INTANG = ["us-gaap:AmortizationOfIntangibleAssets", "us-gaap:AmortizationOfIntangibleAssetsAndDeferredCharges"]
+_DEPRECIACION = ["us-gaap:Depreciation"]
+
+
+def _da_con_amortizacion(facts, da_q: pd.Series) -> pd.Series:
+    """D&A TOTAL para el EBITDA: suma la amortizacion de intangibles (p. ej. AVGO/VMware: ~8 B USD anuales con etiqueta propia
+    ``AmortizationOfIntangibleAssets``, fuera del concepto de D&A) cuando NO esta ya incluida. Por trimestre solo si el D&A
+    disponible es (a +-5 %) la propia ``Depreciation`` (es decir, el concepto de D&A total no existe); si hay un D&A total (que
+    ya incluye la amortizacion) no se suma (evita el doble conteo) y nunca se fabrica un D&A solo con la amortizacion."""
+    am = _flujo(facts, _AMORT_INTANG)
+    dep = _flujo(facts, _DEPRECIACION)
+    if am.empty or dep.empty or da_q.empty:
+        return da_q
+    out = da_q.copy()
+    for d, a in am.items():
+        if a is None or not a > 0 or d not in out.index or d not in dep.index:
+            continue
+        base, d_ = float(out[d]), float(dep[d])
+        if base <= 1.05 * d_:          # el D&A disponible es solo la depreciacion: falta la amortizacion de intangibles
+            out.loc[d] = base + a
+    return out.sort_index()
+
+
 def _extraer_xbrl(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios: int = ANIOS_HISTORIA,
-                  acciones_info: float | None = None) -> None:
+                  acciones_info: float | None = None, sq: float | None = None) -> None:
     """Rellena ``e`` desde XBRL: LTM, hasta ``anios`` anios fiscales de historia (+ el LTM actual), series anuales
     alineadas y serie TTM trimestral. La ventana de facts es ``anios + 3`` anios (margen para CAGR a 5Y y multiplos)."""
     fu, av = e.fuentes, e.avisos
     ult = facts["period_end"].max()
     facts = facts[facts["period_end"] >= ult - pd.DateOffset(years=anios + 3)]
+    if e.fx_a_cotizacion:       # moneda de reporte != cotizacion: todo importe monetario pasa a la moneda del precio
+        facts = _convertir_facts(facts, e.fx_a_cotizacion, e.moneda_reporte, e.moneda_cotizacion)
+    r_adr = _fijar_ratio_adr(e, facts, splits, sq)
     n_hist = anios + 1
     rev_q, ocf_q, cx_q = _flujo(facts, _REV), _flujo(facts, _OCF), _flujo(facts, _CAPEX)
-    ebit_q, da_q = _flujo(facts, _EBIT), _flujo(facts, _DA)
-    eps_q = _flujo(facts, _EPS, splits, True)
+    ebit_q, da_q = _flujo(facts, _EBIT), _da_con_amortizacion(facts, _flujo(facts, _DA))
+    eps_q = _flujo(facts, _EPS, splits, True) * r_adr         # EPS por accion ordinaria -> por unidad cotizada (ADR)
     fecha = max((q.index[-1] for q in (rev_q, ocf_q, eps_q, ebit_q) if not q.empty), default=None)
-    if fecha is None or (pd.Timestamp.now() - fecha).days > MAX_ANTIGUEDAD_LTM_DIAS:
+    trimestral = any(_sin_huecos(q, 4) for q in (rev_q, ocf_q, eps_q, ebit_q) if not q.empty)
+    if fecha is None or (pd.Timestamp.now() - fecha).days > MAX_ANTIGUEDAD_LTM_DIAS or not trimestral:
         av.append("XBRL sin trimestres recientes (¿emisor extranjero o sin 10-Q?)")
+        _extraer_xbrl_anual(e, facts, splits, df, anios, r_adr, sq)
         return
     e.fecha_ltm = str(fecha.date())
 
@@ -1962,7 +2448,9 @@ def _extraer_xbrl(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios:
     # Balance
     caja_s, deuda_s = _caja_serie(facts), _deuda_serie(facts)
     sh_dil = _acciones_serie(facts, splits)
-    sh_q = _depurar_acciones(_acciones_serie(facts, splits, (_ACCIONES_DIL, _ACCIONES_BAS)))   # historia: diluido y, si falta, basico
+    sh_q = _depurar_acciones(_acciones_serie(facts, splits, (_ACCIONES_DIL, _ACCIONES_IFRS, _ACCIONES_BAS)))   # historia: diluido y, si falta, basico
+    if r_adr != 1.0:
+        sh_dil, sh_q = sh_dil / r_adr, sh_q / r_adr
     eq_s = _instante(facts, _EQUITY)
     c, d = _asof(caja_s, fecha, 150), _asof(deuda_s, fecha, 150)
     if c is not None:
@@ -1980,6 +2468,8 @@ def _extraer_xbrl(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios:
         sh, origen = _acciones_portada(facts, fecha), "SEC EDGAR XBRL (portada dei:EntityCommonStockSharesOutstanding; sin dilucion)"
     if not sh or sh <= 0:
         sh, origen = _asof(sh_q, fecha, 150), "SEC EDGAR XBRL (promedio ponderado basico; sin dilucion)"
+    if sh and sh > 0 and "portada" in origen and r_adr != 1.0:
+        sh = sh / r_adr
     if sh and sh > 0:
         e.acciones_diluidas = sh
         fu["acciones_diluidas"] = origen
@@ -2033,23 +2523,29 @@ def _extraer_xbrl(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios:
         precio.index = idx.tz_localize(None) if idx.tz is not None else idx
         e.multiplos_hist = _instantaneas_multiplos(
             precio, eps_q if vigente(eps_q) else pd.Series(dtype=float), fcf_q, ebitda_q,
-            rev_q if vigente(rev_q) else pd.Series(dtype=float), sh_q, caja_s, deuda_s, eq_s, k_max=anios)
+            rev_q if vigente(rev_q) else pd.Series(dtype=float), sh_q, caja_s, deuda_s, eq_s, k_max=anios,
+            ocf_q=ocf_q if vigente(ocf_q) else None)
 
 
-def _completar_con_info(e: EntradasValoracion, info: dict, df) -> None:
+def _completar_con_info(e: EntradasValoracion, info: dict, df, sq: float | None = None) -> None:
     """Rellena SOLO lo que falta con yfinance ``info`` y el ``df`` (dividendos); lo marca en ``fuentes``."""
     fu = e.fuentes
-    mismatch = bool(e.moneda_conflicto)   # reporte != cotizacion: los importes de ``info`` no son comparables con el precio
+    mismatch = bool(e.moneda_conflicto)   # reporte != cotizacion SIN FX: los importes de ``info`` no son comparables con el precio
+    cv = _f(e.fx_a_cotizacion) or 1.0     # con FX: los TOTALES de info vienen en la moneda de reporte -> se convierten
+    px = _f(e.precio)
 
-    def poner(campo, valor, nota="yfinance info"):
+    def poner(campo, valor, nota="yfinance info", monetario=True):
         v = _f(valor)
+        if v is not None and monetario:
+            v *= cv
         if not mismatch and getattr(e, campo) is None and v is not None:
             setattr(e, campo, v)
-            fu[campo] = nota
+            fu[campo] = nota + (f" x FX {cv:g}" if monetario and cv != 1.0 else "")
     for campo, clave in (("caja", "totalCash"), ("deuda_total", "totalDebt")):
         if mismatch:
             break
         x, i = _f(getattr(e, campo)), _f(info.get(clave))
+        i = i * cv if i is not None else None
         if x is not None and i is not None and i > 0 and x < SUBCONTEO_INFO * i:  # concepto XBRL incompleto/desfasado
             e.avisos.append(f"{campo}: XBRL ({x:,.0f}) < {SUBCONTEO_INFO:.0%} del valor de yfinance ({i:,.0f}); "
                             f"se usa yfinance")
@@ -2062,11 +2558,21 @@ def _completar_con_info(e: EntradasValoracion, info: dict, df) -> None:
     poner("fcf_ltm", info.get("freeCashflow"))
     poner("ebitda_ltm", info.get("ebitda"))
     poner("ingresos_ltm", info.get("totalRevenue"))
-    poner("eps_ltm", info.get("trailingEps"))
-    poner("bvps", info.get("bookValue"))
+    poner("ocf_ltm", info.get("operatingCashflow"))
+    if cv != 1.0:   # ADR: por accion en la unidad cotizada (Yahoo ya suele darlo por ADR; se verifica con sus multiplos)
+        poner("eps_ltm", _eps_en_unidad_del_precio(info.get("trailingEps"), info.get("trailingPE"), px, cv, e.ratio_adr),
+              monetario=False)
+        poner("bvps", _eps_en_unidad_del_precio(info.get("bookValue"), info.get("priceToBook"), px, cv, e.ratio_adr),
+              monetario=False)
+    else:
+        poner("eps_ltm", info.get("trailingEps"))
+        poner("bvps", info.get("bookValue"))
     poner("caja", info.get("totalCash"))
     poner("deuda_total", info.get("totalDebt"))
-    poner("acciones_diluidas", info.get("sharesOutstanding") or info.get("impliedSharesOutstanding"))
+    if cv != 1.0 and sq:
+        poner("acciones_diluidas", sq, "marketCap / precio (acciones cotizadas, ya en unidad ADR)", monetario=False)
+    else:
+        poner("acciones_diluidas", info.get("sharesOutstanding") or info.get("impliedSharesOutstanding"), monetario=False)
     if e.ebit_ltm is None and _f(info.get("operatingMargins")) is not None and e.ingresos_ltm:
         e.ebit_ltm = float(info["operatingMargins"]) * e.ingresos_ltm
         fu["ebit_ltm"] = "yfinance info (margen operativo x ingresos)"
@@ -2081,7 +2587,7 @@ def _completar_con_info(e: EntradasValoracion, info: dict, df) -> None:
         if div > 0:
             fu["dividendo_anual"] = "yfinance history (dividendos de los ultimos 12 meses)"
     if div is None or div <= 0:
-        alt = None if mismatch else (_f(info.get("trailingAnnualDividendRate")) or _f(info.get("dividendRate")))
+        alt = None if (mismatch or cv != 1.0) else (_f(info.get("trailingAnnualDividendRate")) or _f(info.get("dividendRate")))
         if alt:
             div, fu["dividendo_anual"] = alt, "yfinance info"
         elif div is not None:
@@ -2165,6 +2671,9 @@ def _entradas_en(e: EntradasValoracion, rows: list[dict], fechas_rows: np.ndarra
         if c_j is not None and d_j is not None:
             if eb_j and eb_j > 0:
                 mh["ev_ebitda"].append((cap + d_j - c_j) / eb_j)
+            ocf_j = _f(rj.get("ocf"))
+            if ocf_j and ocf_j > 0:
+                mh["ev_ocf"].append((cap + d_j - c_j) / ocf_j)
             if rev_j and rev_j > 0:
                 mh["ev_revenue"].append((cap + d_j - c_j) / rev_j)
         if eq_j and eq_j > 0:
