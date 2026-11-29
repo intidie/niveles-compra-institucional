@@ -28,6 +28,8 @@ def _sin_red_ni_disco(monkeypatch, tmp_path):
     """Ningun test toca la red (^TNX) ni el directorio de datos real del usuario (cache SQLite)."""
     monkeypatch.setenv("NIVELES_DATA_DIR", str(tmp_path / "datos"))
     monkeypatch.setattr(fv, "obtener_rf", lambda *a, **k: None)
+    monkeypatch.setattr(fv, "_descargar_fx", lambda par: None)      # sin red: los ADR caen al comportamiento "No aplica"
+    monkeypatch.setattr(fv, "_FX_MEM", {})
 
 
 def ent(**kw):
@@ -46,11 +48,11 @@ def px(entradas, id_, params=None):
 
 
 # ============================================================================== estructura
-def test_quince_modelos_con_ids_estables_y_campos():
+def test_quince_modelos_con_ids_estables_y_campos():      # los 15 ids originales + ev_ocf (al final)
     ms = fv.calcular_modelos(ent())
     assert [m["id"] for m in ms] == ["dcf_5y_fcf", "dcf_10y_fcf", "dcf_5y_ebitda", "dcf_10y_ebitda", "dcf_5y_revenue",
                                      "dcf_10y_revenue", "pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf", "ddm", "epv",
-                                     "graham", "lynch"]
+                                     "graham", "lynch", "ev_ocf"]
     for m in ms:
         assert {"id", "nombre", "familia", "precio_estimado", "aplicable", "motivo_exclusion"} <= set(m)
         assert m["familia"] in fv.FAMILIAS and m["nombre"]
@@ -60,7 +62,7 @@ def test_quince_modelos_con_ids_estables_y_campos():
 def test_sin_datos_nada_aplica_con_motivo_y_sin_lanzar():
     for e in (Ent(), {}, None, {"ticker": "X", "campo_desconocido": 1}):
         ms = fv.calcular_modelos(e)
-        assert len(ms) == 15 and not any(m["aplicable"] for m in ms)
+        assert len(ms) == 16 and not any(m["aplicable"] for m in ms)
         assert all(m["precio_estimado"] is None and m["motivo_exclusion"] for m in ms)
 
 
@@ -402,11 +404,14 @@ def test_agregar_descarta_no_aplicables_y_precios_no_positivos():
 def test_filtro_iqr_con_cuatro_o_mas_validos():
     # [98,100,101,102,1000]: Q1 = 100, Q3 = 102, IQR = 2 -> valla [97, 105] -> 1000 es outlier. Familias de _res:
     # m0 DCF 100 ; m1 Multiplos 102 ; m2 Valor 98 ; m3 Dividendos 101 (grupo Valor/Dividendos = (98+101)/2 = 99.5)
-    # fair_value = (100 + 102 + 99.5)/3 = 100.5 ; el promedio simple (informativo) = 401/4 = 100.25
+    # pesos dinamicos: n = (1, 1, 2) -> raiz de n normalizada = (.2929, .2929, .4142) ; fair_value = 100.3787 ;
+    # el promedio simple (informativo) = 401/4 = 100.25
     a = fv.agregar_valor_justo(_lista([100.0, 102.0, 98.0, 101.0, 1000.0]), None, 0.25, 100.0)
     assert a["modelos_outlier"] == ["m4"] and a["n_validos"] == 5 and a["n_usados"] == 4
-    assert a["fair_value"] == pytest.approx(301.5 / 3, rel=TOL) and a["promedio_simple"] == pytest.approx(100.25, rel=TOL)
-    assert a["metodo"] == "igualacion_familias" and a["mediana"] == pytest.approx(100.5, rel=TOL)
+    s2 = math.sqrt(2)
+    esperado = (100 + 102 + 99.5 * s2) / (2 + s2)
+    assert a["fair_value"] == pytest.approx(esperado, rel=TOL) and a["promedio_simple"] == pytest.approx(100.25, rel=TOL)
+    assert a["metodo"] == "familias_ponderadas" and a["mediana"] == pytest.approx(100.5, rel=TOL)
     assert a["incertidumbre"] == "Baja"
 
 
@@ -449,8 +454,10 @@ def test_menos_de_tres_modelos_validos_es_incertidumbre_alta(n):
 def test_modelos_activos_none_lista_vacia_y_subconjuntos():
     lista = _lista([100.0, 110.0, 120.0, 130.0])
     todos = fv.agregar_valor_justo(lista, None, 0.25, 100.0)
-    # DCF 100 ; Multiplos 110 ; Valor/Dividendos (120+130)/2 = 125 -> (100+110+125)/3 ; promedio simple 115
-    assert todos["fair_value"] == pytest.approx(335.0 / 3) and todos["promedio_simple"] == pytest.approx(115.0)
+    # DCF 100 (n=1) ; Multiplos 110 (n=1) ; Valor/Dividendos (120+130)/2 = 125 (n=2): pesos 1 : 1 : raiz(2) ;
+    # promedio simple 115
+    assert todos["fair_value"] == pytest.approx((100 + 110 + 125 * math.sqrt(2)) / (2 + math.sqrt(2)))
+    assert todos["promedio_simple"] == pytest.approx(115.0)
     assert todos["modelos_desactivados"] == []
     sub = fv.agregar_valor_justo(lista, ["m0", "m1"], 0.25, 100.0)
     assert sub["fair_value"] == pytest.approx(105.0) and sub["modelos_desactivados"] == ["m2", "m3"]
@@ -477,9 +484,10 @@ def _entradas_ricas():
                capex_ltm=30.0, da_ltm=40.0, nwc_operativo=-20.0, gasto_interes_ltm=10.0, dividendo_anual=3.0, beta=1.0,
                hist_fcf=[70.0, 78.0, 86.0, 93.0, 100.0], hist_ingresos=[600.0, 680.0, 760.0, 830.0, 900.0],
                hist_ebitda=[110.0, 120.0, 132.0, 146.0, 160.0], hist_eps=[3.5, 4.0, 4.7, 5.3, 6.0],
-               multiplos_hist={"pe": [14.0, 15.0, 16.0, 17.0, 18.0], "ev_ebitda": [8.0, 9.0, 10.0, 11.0, 12.0],
+               ocf_ltm=130.0, multiplos_hist={"pe": [14.0, 15.0, 16.0, 17.0, 18.0], "ev_ebitda": [8.0, 9.0, 10.0, 11.0, 12.0],
                                "ev_revenue": [1.5, 1.7, 1.9, 2.0, 2.2], "pb": [3.0, 3.2, 3.5, 3.8, 4.0],
-                               "p_fcf": [11.0, 12.0, 13.0, 14.0, 15.0]}, sector="Industrials", industria="Machinery")
+                               "p_fcf": [11.0, 12.0, 13.0, 14.0, 15.0], "ev_ocf": [7.0, 7.5, 8.0, 8.5, 9.0]},
+               sector="Industrials", industria="Machinery")
 
 
 def test_desactivar_ddm_y_otros_subconjuntos_cambia_el_valor_justo():
@@ -498,8 +506,9 @@ def test_desactivar_ddm_y_otros_subconjuntos_cambia_el_valor_justo():
     px_ = {m["id"]: m["precio_estimado"] for m in ms}
     grupos = {"DCF": [], "M": [], "V": []}
     for i in ag["modelos_usados"]:
-        grupos["DCF" if i.startswith("dcf_") else "M" if i in ("pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf") else "V"].append(px_[i])
-    manual = sum(sum(v) / len(v) for v in grupos.values() if v) / sum(1 for v in grupos.values() if v)
+        grupos["DCF" if i.startswith("dcf_") else "M" if i in ("pe", "ev_ebitda", "ev_revenue", "ev_ocf", "pb", "p_fcf") else "V"].append(px_[i])
+    raw = {g: math.sqrt(len(v)) for g, v in grupos.items() if v}      # peso por familia ~ raiz(n usados)
+    manual = sum(raw[g] * sum(v) / len(v) for g, v in grupos.items() if v) / sum(raw.values())
     assert sin_ddm == pytest.approx(manual, rel=1e-12) and "ddm" not in ag["modelos_usados"]
 
 
@@ -519,7 +528,7 @@ def test_wacc_mayor_baja_los_dcf_y_g_mayor_los_sube():
 def test_valor_justo_atajo_usa_el_margen_de_los_parametros():
     e = _entradas_ricas()
     a = fv.valor_justo(e, Par(margen_seguridad=0.4))
-    assert a["margin_of_safety_price"] == pytest.approx(a["fair_value"] * 0.6) and len(a["modelos"]) == 15
+    assert a["margin_of_safety_price"] == pytest.approx(a["fair_value"] * 0.6) and len(a["modelos"]) == 16
     assert a["precio_actual"] == 100.0
 
 
@@ -763,9 +772,9 @@ def test_opciones_barras_dos_series_lineas_y_estados():
     opc = ui_mod.opciones_barras(esc, 100.0, activos)
     medio, pes = opc["series"]
     assert [s_["name"] for s_ in opc["series"]] == ["Escenario Medio", "Escenario Pesimista"]
-    assert all(s_["type"] == "bar" and len(s_["data"]) == 15 for s_ in opc["series"]) and opc["yAxis"]["inverse"] is True
+    assert all(s_["type"] == "bar" and len(s_["data"]) == 16 for s_ in opc["series"]) and opc["yAxis"]["inverse"] is True
     nombres = opc["yAxis"]["data"]
-    assert len(nombres) == 15 and "P/E · no aplica" in nombres and "DDM (dividendos) · desactivado" in nombres
+    assert len(nombres) == 16 and "P/E · no aplica" in nombres and "DDM (dividendos) · desactivado" in nombres
     i_pe, i_ddm, i_dcf = nombres.index("P/E · no aplica"), nombres.index("DDM (dividendos) · desactivado"), 0
     assert medio["data"][i_pe]["value"] is None and pes["data"][i_pe]["value"] is None            # no aplica: sin barra
     d = medio["data"][i_ddm]
@@ -895,9 +904,9 @@ def test_vista_tab_valor_justo_y_controles(cliente, vista):
     from nicegui import ui
     els = list(cliente.elements.values())
     assert [e.props["label"] for e in els if isinstance(e, ui.tab)] == ["Análisis", "Valor Justo", "Watchlist", "Modelo"]
-    assert len(vista.vj_rows) == 15 and set(vista.vj_rows) == set(fv.IDS_MODELOS)
+    assert len(vista.vj_rows) == 16 and set(vista.vj_rows) == set(fv.IDS_MODELOS)
     assert len([e for e in els if isinstance(e, ui.checkbox) and e.text in
-                {m[1] for m in fv.MODELOS}]) == 15
+                {m[1] for m in fv.MODELOS}]) == 16
     assert {e.props.get("data-accion") for e in els} >= {"vj-todos", "vj-dcf", "vj-multiplos", "vj-reset"}
     assert [e.props["data-slider"] for e in els if isinstance(e, ui.slider)] == ["wacc", "g", "mos"]
     sw = next(e for e in els if isinstance(e, ui.switch) and e.text == "Mostrar Valor Justo")
@@ -997,7 +1006,7 @@ def test_vista_botones_todos_solo_dcf_solo_multiplos(cliente, vista):
     assert set(vista.vj_agg["modelos_usados"]) <= set(ui_mod.ids_por_familia("DCF"))
     fv_dcf = vista.vj_agg["fair_value"]
     _clic(cliente, "vj-multiplos")
-    assert [i for i, v in vista.vj_activos.items() if v] == ["pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf"]
+    assert [i for i, v in vista.vj_activos.items() if v] == ["pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf", "ev_ocf"]
     assert vista.vj_agg["fair_value"] != fv_dcf
     assert all(vista.vj_rows[i]["estado"].text == "Desactivado por usuario" for i in ui_mod.ids_por_familia("DCF"))
     _clic(cliente, "vj-todos")

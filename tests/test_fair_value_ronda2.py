@@ -251,8 +251,11 @@ def test_complementarias_mediana_submedias_y_promedio_igualando_familias():
     assert c["mediana"] == 100.0 and c["submedias"] == {"DCF": 110.0, "Múltiplos": 200.0, "Valor / Dividendos": 50.0}
     assert c["promedio_familias"] == pytest.approx((110 + 200 + 50) / 3) and c["n_por_grupo"]["DCF"] == 2
     assert c["upside_mediana"] == pytest.approx(0.0) and c["upside_promedio_familias"] == pytest.approx(20.0)
-    # el consolidado ES el promedio igualando familias (110+200+50)/3 = 120; el promedio simple (520/5 = 104) es informativo
-    assert agg["fair_value"] == pytest.approx(120.0) and agg["promedio_simple"] == pytest.approx(104.0)
+    # el consolidado pondera las familias por raiz(n): n = (2, 1, 2) -> (1.4142*110 + 200 + 1.4142*50)/(2*1.4142 + 1) ;
+    # el promedio simple (520/5 = 104) y el igualado (120) son informativos
+    s2 = 2 ** 0.5
+    assert agg["fair_value"] == pytest.approx((s2 * 110 + 200 + s2 * 50) / (2 * s2 + 1))
+    assert agg["promedio_simple"] == pytest.approx(104.0)
     assert c["promedio_simple"] == pytest.approx(104.0)
     assert fv.complementarias({"modelos_usados": []}, lista) is None
 

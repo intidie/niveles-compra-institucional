@@ -27,11 +27,14 @@ Modo oscuro: TODOS los colores viven en el bloque PALETA (mas abajo). Los grafic
 inyectado (``css_tema``) y ``ui.colors`` los toman de ahi; un test impide literales de color fuera de ese bloque y
 comprueba contraste WCAG >= 4.5:1 en los pares texto/fondo.
 
-Pestana "Valor Justo": bateria de 15 modelos de ``src/levels/fair_value.py`` (implementacion propia "estilo
+Pestana "Valor Justo": bateria de modelos de ``src/levels/fair_value.py`` (``fv.MODELOS``) (implementacion propia "estilo
 InvestingPro"; no replica sus cifras) en dos ESCENARIOS (Medio y Pesimista). Recalcula en memoria con
 ``fv.calcular_escenarios`` sobre ``res["entradas_valoracion"]`` (sin SEC ni yfinance) y es aditiva: no toca las zonas ni
-los pisos de valoracion. Estructura: 4 tarjetas KPI, grafico historico con bandas +-10/20/30 % (``fv.serie_valor_justo_historica``,
-fuera del hilo de eventos y cacheada por huella) y, en acordeones colapsados, barras por modelo, controles y supuestos.
+los pisos de valoracion. Estructura (tarjeta "Fair Value"): 4 KPIs en grid responsivo (``resumen_tarjeta``), 3 pistas de
+rango HTML/CSS con escala comun (``datos_pistas`` / ``html_pista``), grafica compacta precio vs valor justo interpolada entre
+reportes (``opciones_historico_compacto`` sobre ``fv.serie_valor_justo_historica``, fuera del hilo de eventos y cacheada por
+huella) y, en acordeones colapsados, barras por modelo, controles y supuestos. ``opciones_historico`` (bandas +-10/20/30 %)
+se conserva como funcion pura pero la pestana ya no la dibuja.
 Con "Mostrar Valor Justo" dibuja en Analisis SOLO la linea del Escenario Medio (``valor_justo_medio`` es el unico punto de acceso).
 
 Local vs nube (``userdata.en_nube()`` = variable PORT): local sin restricciones (10 anios, cache SQLite, escaneo completo);
@@ -69,6 +72,7 @@ if sys.stdout is None or sys.stderr is None:  # exe congelado sin consola (conso
 os.environ.setdefault("MPLBACKEND", "Agg")  # charts.py importa pyplot; el servidor no necesita ventana
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 
+import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 
 from nicegui import app  # noqa: E402  (importar no abre el servidor; solo registra /health)
@@ -125,6 +129,7 @@ COLOR_FAIR_VALUE = "#ff7eb6"            # linea del valor justo (distinta de ban
 VJ_ACTIVO, VJ_INACTIVO = "#58a6ff", "#6e7b8f"   # barras de modelos usados / desactivados (el outlier usa AVISO_TXT)
 VJ_PESIMISTA = "#f0883e"                # Escenario Pesimista: barras y linea del piso fundamental
 VJ_CIAN, VJ_MAGENTA = "#22d3ee", "#e879f9"   # bandas del grafico historico: +10/20/30 % (cian) y -10/-20/-30 % (magenta)
+LINEA_PRECIO_TENUE = "rgba(240,246,252,0.38)"   # marca vertical del precio que atraviesa las 3 pistas de rango
 # =================================== FIN PALETA ===================================
 
 PALETA: dict[str, str] = {k: v for k, v in dict(globals()).items()
@@ -190,8 +195,35 @@ html,body,body.body--dark,.q-layout,.q-page-container,.q-page{background:$BG_PAG
 .vj-dx-sobre{background:$ERROR_BG;color:$BLANCO}
 .vj-dx-debil{background:$BG_POPUP;color:$MUTED;border:1px dashed $MUTED}
 .vj-kpi-valor{font-size:1.45rem;font-weight:600;line-height:1.2}
-.vj-hist{height:460px}
+.vj-hist{height:250px}
 .vj-fila{border-bottom:1px solid $GRILLA}
+.vj-tarjeta{container-type:inline-size;width:100%}
+.vj-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;width:100%}
+.vj-kpi-grande{font-size:1.9rem;font-weight:700;line-height:1.15}
+.vj-fair{color:$COLOR_FAIR_VALUE}
+.vj-up-pos{color:$OK_TXT}
+.vj-up-neg{color:$ERROR_TXT}
+.vj-up-nd{color:$MUTED}
+.vj-tenue{opacity:.8}
+.vj-badge.vj-mini{font-size:.82rem;padding:1px 9px}
+.vj-mayus{text-transform:uppercase;letter-spacing:.03em}
+.vj-pistas-fila{display:grid;grid-template-columns:190px minmax(0,1fr);gap:4px 14px;align-items:center;width:100%}
+.vj-pista{position:relative;width:100%}
+.vj-pista-base{position:absolute;left:0;right:0;top:24px;height:8px;border-radius:4px;background:$BG_PAGINA;border:1px solid $GRILLA}
+.vj-pista-rango{position:absolute;top:24px;height:8px;border-radius:4px}
+.vj-pista-precio{position:absolute;top:0;bottom:0;width:0;border-left:1px dashed $LINEA_PRECIO_TENUE}
+.vj-pista-marca{position:absolute;top:21px;width:14px;height:14px;margin-left:-7px;border-radius:50%;border:2px solid $BG_TARJETA}
+.vj-pista-cifra{position:absolute;top:0;font-size:12.5px;font-weight:700;white-space:nowrap;line-height:18px}
+.vj-pista-ext{position:absolute;font-size:11.5px;color:$MUTED;white-space:nowrap;line-height:16px}
+.vj-pista-vacia{position:absolute;left:50%;top:20px;transform:translateX(-50%);font-size:12px;color:$MUTED;line-height:16px;padding:0 8px;background:$BG_TARJETA;white-space:nowrap}
+.vj-pista-sub{font-size:12px;color:$MUTED}
+.vj-pista-link{font-size:12px;color:$ACENTO_TXT;cursor:pointer;text-decoration:underline dotted}
+.vj-pista-link:hover,.vj-pista-link:focus{color:$TXT}
+.vj-desglose{display:flex;gap:16px;align-items:flex-start;width:100%}
+@container (max-width: 980px){.vj-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .vj-desglose{flex-direction:column}.vj-desglose>*{width:100%}}
+@container (max-width: 560px){.vj-kpis{grid-template-columns:minmax(0,1fr)}
+  .vj-pistas-fila{grid-template-columns:minmax(0,1fr)}}
 """)
 
 
@@ -1102,6 +1134,361 @@ def alto_barras(n_modelos: int) -> int:
     return max(420, 40 * n_modelos + 110 + BARRAS_ALTO_FILA_ETIQUETA * 2)   # + franja de etiquetas escalonadas
 
 
+# --- Tarjeta "Fair Value" (estilo InvestingPro): KPIs y pistas de rango (logica pura, sin NiceGUI ni red) ---------------
+SESIONES_52S = 252              # ultimas sesiones del df en CACHE para el rango de 52 semanas (si el motor no lo trae)
+PISTA_PAD = 0.04                # margen de la escala comun de las pistas a cada lado (fraccion del rango)
+PISTA_ANCHO_CIFRA_PCT = 15.0    # ancho estimado de una cifra "$1,234.56" en % de la pista (conservador: ~500 px de pista)
+PISTA_FILA_PX = 16              # alto de cada fila de cifras bajo la barra
+PISTA_ALTO_BASE_PX = 40         # cifra del marcador (18 px) + barra + aire
+
+
+def _f_pos(v: Any) -> float | None:
+    """float finito y > 0 (precios) o None."""
+    f = _num(v)
+    return f if f is not None and f > 0 else None
+
+
+def rango_52_semanas(entradas: dict | None, df: Any = None) -> dict:
+    """``{"min", "max", "origen"}`` del rango de 52 semanas: ``entradas_valoracion["min_52s"/"max_52s"]`` (contrato del
+    motor) o, si no existen, las ultimas ``SESIONES_52S`` sesiones del df de precios en memoria (Low/High; Close si
+    faltan). Sin datos: min y max None."""
+    e = entradas or {}
+    lo, hi = _f_pos(e.get("min_52s")), _f_pos(e.get("max_52s"))
+    if lo is not None and hi is not None and lo <= hi:
+        return {"min": lo, "max": hi, "origen": "motor"}
+    if df_valido(df):
+        cola = df.tail(SESIONES_52S)
+        bajo = pd.to_numeric(cola["Low"] if "Low" in cola else cola["Close"], errors="coerce").dropna()
+        alto = pd.to_numeric(cola["High"] if "High" in cola else cola["Close"], errors="coerce").dropna()
+        if len(bajo) and len(alto):
+            lo, hi = _f_pos(bajo.min()), _f_pos(alto.max())
+            if lo is not None and hi is not None:
+                return {"min": lo, "max": hi, "origen": "precios"}
+    return {"min": None, "max": None, "origen": None}
+
+
+def objetivos_analistas(entradas: dict | None, res: dict | None = None) -> dict | None:
+    """``{"bajo", "alto", "medio", "mediana", "n"}`` de los precios objetivo de analistas o None sin cobertura.
+
+    Fuentes, en orden: ``entradas_valoracion["analistas_*"]`` (contrato del motor), ``res["analistas"]`` y
+    ``res["info"]`` (``targetLowPrice`` / ``targetHighPrice`` / ``targetMeanPrice`` / ``numberOfAnalystOpinions``)."""
+    e, r = entradas or {}, res or {}
+    cand = [(e.get("analistas_bajo"), e.get("analistas_alto"), e.get("analistas_medio"), e.get("analistas_mediana"),
+             e.get("analistas_n"))]
+    a = r.get("analistas") or {}
+    cand.append((a.get("bajo"), a.get("alto"), a.get("medio"), a.get("mediana"), a.get("n")))
+    i = r.get("info") or {}
+    cand.append((i.get("targetLowPrice"), i.get("targetHighPrice"), i.get("targetMeanPrice"), i.get("targetMedianPrice"),
+                 i.get("numberOfAnalystOpinions")))
+    for bajo, alto, medio, mediana, n in cand:
+        bajo, alto, medio, mediana = _f_pos(bajo), _f_pos(alto), _f_pos(medio), _f_pos(mediana)
+        n = _num(n)
+        if bajo is None or alto is None or bajo > alto or (n is not None and n <= 0):
+            continue
+        centro = medio if medio is not None else mediana
+        if centro is None:
+            continue
+        return {"bajo": bajo, "alto": alto, "medio": centro, "mediana": mediana, "n": None if n is None else int(n)}
+    return None
+
+
+def rango_modelos(esc: dict | None) -> dict:
+    """``{"min", "max", "n"}`` de los modelos VALIDOS USADOS del Escenario Medio (tras desactivar y filtrar outliers):
+    ``esc["rango_modelos"]`` si el motor lo expone; si no, desde ``esc["modelos"]`` (``precio_medio``) y
+    ``esc["medio"]["modelos_usados"]``."""
+    esc = esc or {}
+    rm = esc.get("rango_modelos") or (esc.get("medio") or {}).get("rango_modelos")
+    if isinstance(rm, dict) and _f_pos(rm.get("min")) is not None and _f_pos(rm.get("max")) is not None:
+        return {"min": _f_pos(rm["min"]), "max": _f_pos(rm["max"]), "n": int(rm.get("n") or 0)}
+    usados = set((esc.get("medio") or {}).get("modelos_usados") or [])
+    vals = [v for m in esc.get("modelos") or [] if m.get("id") in usados and m.get("aplicable_medio", m.get("aplicable"))
+            for v in [_f_pos(m.get("precio_medio"))] if v is not None]
+    if not vals:
+        return {"min": None, "max": None, "n": 0}
+    return {"min": min(vals), "max": max(vals), "n": len(vals)}
+
+
+def resumen_tarjeta(esc: dict | None, precio: float | None, margen: float | None = None) -> dict:
+    """Los 4 KPIs de la tarjeta (todo del Escenario Medio y del motor; nada inventado):
+
+    - ``fair`` y ``mos`` (precio con el margen de seguridad vigente del slider);
+    - ``upside_pct`` = (valor justo Medio - precio) / precio * 100, ``clase_up`` (vj-up-pos / vj-up-neg / vj-up-nd) y
+      ``diag`` (``diagnostico_valoracion``: Infravalorada / En linea / Sobrevalorada, con ``debil`` si n<3 o incert. Alta);
+    - ``incertidumbre``, ``cv`` y ``n_usados`` (la dispersion que ya calcula el motor);
+    - ``piso`` (Escenario Pesimista) y ``techo`` (maximo de los modelos validos usados) para el Rango (Spread)."""
+    esc = esc or {}
+    med, pes = esc.get("medio") or {}, esc.get("pesimista") or {}
+    px, fair = _f_pos(precio), _f_pos(med.get("fair_value"))
+    up = None if px is None or fair is None else (fair - px) / px * 100.0
+    mos = _num(margen)
+    rm = rango_modelos(esc)
+    dx = diagnostico_valoracion(px, fair, med.get("incertidumbre") if fair is not None else None, med.get("n_usados"))
+    return {"fair": fair, "mos_pct": None if mos is None else mos * 100.0,
+            "mos_precio": _num(med.get("margin_of_safety_price")) if fair is not None else None,
+            "upside_pct": up, "clase_up": "vj-up-nd" if up is None else ("vj-up-pos" if up >= 0 else "vj-up-neg"),
+            "diag": dx, "debil": bool(dx["debil"]),
+            "incertidumbre": med.get("incertidumbre") if fair is not None else None, "cv": _num(med.get("cv")),
+            "n_usados": med.get("n_usados"), "piso": _f_pos(pes.get("fair_value")), "techo": rm["max"], "n_rango": rm["n"],
+            "upside_piso_pct": _num(pes.get("upside_pct"))}
+
+
+def frase_diagnostico(dx: dict) -> str:
+    """Texto del badge: "Sobrevalorada · precio +87 % sobre el valor justo" (y " · n=2" / " · incert. Alta" si el
+    soporte es debil). El porcentaje es el del diagnostico (precio / valor justo - 1), distinto del Upside."""
+    if not dx.get("clave"):
+        return "n/d"
+    p = dx["premium_pct"]
+    if dx["clave"] == "linea":
+        txt = f"{dx['texto']} · precio {p:+.0f} % vs valor justo (±{UMBRAL_DIAGNOSTICO * 100:.0f} %)"
+    else:
+        txt = f"{dx['texto']} · precio {abs(p):.0f} % {'sobre' if p > 0 else 'bajo'} el valor justo"
+    return txt + (f" · {dx['debil']}" if dx.get("debil") else "")
+
+
+def _filas_cifras(intervalos: list[tuple[float, float]]) -> list[int]:
+    """Fila (0, 1, ...) de cada cifra: la primera fila donde su intervalo [ini, fin] (en % de la pista) no se cruza con
+    otro ya colocado. Asi dos cifras cercanas nunca se pisan: la segunda baja una fila."""
+    filas: list[list[tuple[float, float]]] = []
+    out: list[int] = []
+    for ini, fin in intervalos:
+        for k, ocupados in enumerate(filas):
+            if all(fin <= a or ini >= b for a, b in ocupados):
+                ocupados.append((ini, fin))
+                out.append(k)
+                break
+        else:
+            filas.append([(ini, fin)])
+            out.append(len(filas) - 1)
+    return out
+
+
+def _intervalo(pos: float, ancla: str, w: float = PISTA_ANCHO_CIFRA_PCT) -> tuple[float, float]:
+    return {"start": (pos, pos + w), "end": (pos - w, pos), "center": (pos - w / 2, pos + w / 2)}[ancla]
+
+
+def datos_pistas(esc: dict | None, precio: float | None, entradas: dict | None = None, df: Any = None,
+                 res: dict | None = None, n_activos: int | None = None) -> dict:
+    """Las 3 pistas de rango (Mercado 52 semanas, Objetivos de analistas, Modelos de valoracion) en una ESCALA COMUN.
+
+    Devuelve ``{"escala": (lo, hi) | None, "precio": px, "precio_pct": %, "pistas": [...]}``; cada pista trae ``id``,
+    ``titulo``, ``subtitulo``, ``min``/``max``/``marca`` (USD), sus posiciones en % (``pct_min``, ``pct_max``,
+    ``pct_marca``), la ``ancla`` y la ``fila`` de cada cifra (escalonadas: nunca se pisan) y ``vacio`` (mensaje neutro si
+    no hay datos; la pista conserva su alto y su alineacion)."""
+    px = _f_pos(precio)
+    r52 = rango_52_semanas(entradas, df)
+    an = objetivos_analistas(entradas, res)
+    med = (esc or {}).get("medio") or {}
+    rm = rango_modelos(esc)
+    piso = _f_pos(((esc or {}).get("pesimista") or {}).get("fair_value"))
+    fair = _f_pos(med.get("fair_value"))
+    lo_mod = min(v for v in (piso, rm["min"]) if v is not None) if (piso or rm["min"]) else None
+    n_act = rm["n"] if n_activos is None else n_activos
+    pistas = [
+        {"id": "mercado", "titulo": "Rango de Mercado", "subtitulo": "52 semanas", "min": r52["min"], "max": r52["max"],
+         "marca": px, "nombre_marca": "Precio actual", "color": "mercado",
+         "vacio": None if r52["min"] is not None and px is not None else "Sin datos de 52 semanas"},
+        {"id": "analistas", "titulo": "Objetivos de Analistas",
+         "subtitulo": (f"{an['n']} analista{'s' if an['n'] != 1 else ''}" if an and an.get("n") else
+                       "analistas" if an else "sin cobertura"),
+         "min": an["bajo"] if an else None, "max": an["alto"] if an else None, "marca": an["medio"] if an else None,
+         "nombre_marca": "Objetivo medio", "color": "analistas", "vacio": None if an else "Sin cobertura de analistas"},
+        {"id": "modelos", "titulo": "Modelos de Valoración",
+         "subtitulo": (f"{n_act} modelo{'s' if n_act != 1 else ''} activo{'s' if n_act != 1 else ''}"
+                       + (f" · {rm['n']} usados" if rm["n"] != n_act else "")),
+         "min": lo_mod, "max": rm["max"] if rm["max"] is not None else fair, "marca": fair,
+         "nombre_marca": "Valor justo Medio", "color": "modelos",
+         "vacio": None if fair is not None and lo_mod is not None else "Sin modelos válidos para este ticker"}]
+    vals = [v for p in pistas if not p["vacio"] for v in (p["min"], p["max"], p["marca"]) if v is not None]
+    if px is not None:
+        vals.append(px)
+    escala = None
+    if vals:
+        lo, hi = min(vals), max(vals)
+        if hi - lo < 1e-9 * max(1.0, hi):
+            lo, hi = lo * 0.95, hi * 1.05
+        pad = (hi - lo) * PISTA_PAD
+        escala = (lo - pad, hi + pad)
+
+    def pct(v: float | None) -> float | None:
+        if v is None or escala is None:
+            return None
+        return round(min(100.0, max(0.0, (v - escala[0]) / (escala[1] - escala[0]) * 100.0)), 3)
+
+    w = PISTA_ANCHO_CIFRA_PCT
+    for p in pistas:
+        p["pct_min"], p["pct_max"], p["pct_marca"] = pct(p["min"]), pct(p["max"]), pct(p["marca"])
+        p["cifras"] = []
+        if p["vacio"] or p["pct_marca"] is None:
+            continue
+        m = p["pct_marca"]
+        p["ancla_marca"] = "start" if m < w / 2 else "end" if m > 100 - w / 2 else "center"
+        ext = []   # cifras de los extremos bajo la barra: min a la izquierda de su punto, max a la derecha
+        if p["pct_min"] is not None:
+            ext.append(("min", p["min"], p["pct_min"], "end" if p["pct_min"] >= w else "start"))
+        if p["pct_max"] is not None and (p["max"] != p["min"]):
+            ext.append(("max", p["max"], p["pct_max"], "start" if p["pct_max"] <= 100 - w else "end"))
+        filas = _filas_cifras([_intervalo(pos, anc) for _k, _v, pos, anc in ext])
+        p["cifras"] = [{"clave": k, "valor": v, "pct": pos, "ancla": anc, "fila": f}
+                       for (k, v, pos, anc), f in zip(ext, filas)]
+    return {"escala": escala, "precio": px, "precio_pct": pct(px), "pistas": pistas}
+
+
+COLORES_PISTA = {"mercado": (COLOR_PRECIO, MUTED), "analistas": (ACENTO_TXT, ACENTO_TXT),
+                 "modelos": (COLOR_FAIR_VALUE, COLOR_FAIR_VALUE)}   # (marcador y cifra, tramo min-max con alfa)
+
+
+def alto_pista(pista: dict) -> int:
+    """Alto en px de una pista: base + una fila por cada fila de cifras bajo la barra."""
+    filas = 1 + max((c["fila"] for c in pista.get("cifras") or []), default=0)
+    return PISTA_ALTO_BASE_PX + PISTA_FILA_PX * filas
+
+
+def html_pista(pista: dict, precio_pct: float | None) -> str:
+    """HTML de una pista (divs con posiciones en %; colores de PALETA): barra base oscura, tramo min-max, linea tenue del
+    precio (misma % en las 3 pistas = alineada), marcador con su cifra exacta encima y extremos debajo (escalonados)."""
+    from html import escape
+    col, col_tramo = COLORES_PISTA.get(pista.get("color"), (TXT, MUTED))
+    alto = alto_pista(pista)
+    partes = [f'<div class="vj-pista" data-pista="{escape(pista["id"])}" style="height:{alto}px">',
+              '<div class="vj-pista-base"></div>']
+    if precio_pct is not None:
+        partes.append(f'<div class="vj-pista-precio" data-precio-pct="{precio_pct}" style="left:{precio_pct}%"></div>')
+    if pista.get("vacio") or pista.get("pct_marca") is None:
+        partes.append(f'<div class="vj-pista-vacia" data-vacio="1">{escape(pista.get("vacio") or "Sin datos")}</div></div>')
+        return "".join(partes)
+    a, b = pista.get("pct_min"), pista.get("pct_max")
+    if a is not None and b is not None:
+        partes.append(f'<div class="vj-pista-rango" style="left:{a}%;width:{max(b - a, 0.6):.3f}%;'
+                      f'background:{con_alfa(col_tramo, 0.45)}"></div>')
+    m = pista["pct_marca"]
+    tr = {"start": "translateX(-7px)", "end": "translateX(calc(-100% + 7px))", "center": "translateX(-50%)"}
+    partes.append(f'<div class="vj-pista-marca" data-marca-pct="{m}" style="left:{m}%;background:{col}" '
+                  f'title="{escape(pista["nombre_marca"])}: ${pista["marca"]:,.2f}"></div>')
+    partes.append(f'<div class="vj-pista-cifra" data-cifra="marca" style="left:{m}%;transform:{tr[pista["ancla_marca"]]};'
+                  f'color:{col}">${pista["marca"]:,.2f}</div>')
+    tx = {"start": "translateX(0)", "end": "translateX(-100%)"}
+    for c in pista.get("cifras") or []:
+        top = 36 + PISTA_FILA_PX * c["fila"]
+        sep = "padding-left:4px" if c["ancla"] == "start" else "padding-right:4px"
+        partes.append(f'<div class="vj-pista-ext" data-cifra="{c["clave"]}" data-fila="{c["fila"]}" '
+                      f'style="left:{c["pct"]}%;top:{top}px;transform:{tx[c["ancla"]]};{sep}">'
+                      f'{"mín" if c["clave"] == "min" else "máx"} ${c["valor"]:,.2f}</div>')
+    partes.append("</div>")
+    return "".join(partes)
+
+
+def texto_guia_tarjeta() -> list[str]:
+    """Guia breve «Cómo leer esta tarjeta» (umbrales leidos del codigo)."""
+    return [
+        "Valor justo promedio: el Escenario Medio de los modelos activos, ponderando cada familia según cuántos modelos "
+        "aporta (con rendimientos decrecientes; los pesos del ticker se ven bajo las cifras); debajo, el precio con tu "
+        "margen de seguridad (slider).",
+        "Potencial (Upside): (valor justo − precio) / precio. Verde si el precio está por debajo del valor justo, rojo si "
+        f"está por encima. Infravalorada / Sobrevalorada a partir de ±{UMBRAL_DIAGNOSTICO * 100:.0f} % del precio frente al "
+        "valor justo; con menos de 3 modelos o incertidumbre Alta la lectura sale atenuada (soporte débil).",
+        f"Incertidumbre: cuánto discrepan los modelos (coeficiente de variación, CV). Baja si CV < {_es(fv.CV_BAJO, 2)}, "
+        f"Alta si CV > {_es(fv.CV_ALTO, 2)} o hay menos de {fv.MIN_MODELOS_CONFIABLE} modelos.",
+        "Rango (Spread): del Piso fundamental (Escenario Pesimista, un estrés duro) al máximo de los modelos válidos usados.",
+        "Las tres pistas comparten la misma escala horizontal: se comparan a simple vista. La línea vertical tenue es el "
+        "precio actual. Mercado = mínimo y máximo de 52 semanas; Analistas = objetivos bajo, alto y medio (si hay "
+        "cobertura); Modelos = del piso Pesimista o el mínimo de los modelos al máximo, con el valor justo Medio marcado.",
+        "ADRs y emisores extranjeros (p. ej. ASML, TSM): las cifras de los estados se convierten a la moneda de cotización "
+        "con el tipo de cambio VIGENTE y por el ratio ADR (acciones ordinarias por título cotizado); no se aplica el tipo "
+        "de cambio histórico de cada reporte. Los avisos bajo las cifras lo indican.",
+        "Todo es una estimación con supuestos explícitos, no un precio objetivo ni una recomendación."]
+
+
+def interpolar_valor_justo(serie: dict | None) -> list[float | None]:
+    """Valor justo Medio por fecha de ``serie["fechas"]`` interpolado LINEALMENTE entre las fechas de publicacion de los
+    ``puntos_trimestrales`` y el ancla (hoy). Solo para la grafica ILUSTRATIVA: entre dos reportes usa el siguiente (no es
+    point-in-time entre reportes). Fuera del primer/ultimo nodo, None. Con menos de 2 nodos devuelve la curva del motor."""
+    serie = serie or {}
+    fechas = list(serie.get("fechas") or [])
+    nodos: dict[str, float] = {}
+    for p in serie.get("puntos_trimestrales") or []:
+        v, f = _f_pos(p.get("valor_justo")), p.get("fecha_publicacion")
+        if v is not None and f:
+            nodos[str(f)[:10]] = v
+    ancla = serie.get("ancla") or {}
+    if _f_pos(ancla.get("valor_justo")) is not None and ancla.get("fecha"):
+        nodos[str(ancla["fecha"])[:10]] = float(ancla["valor_justo"])
+    if len(nodos) < 2 or not fechas:
+        return [_num(v) for v in (serie.get("valor_justo") or [])] + [None] * max(0, len(fechas) - len(serie.get("valor_justo") or []))
+    xs = sorted(nodos)
+    x = pd.to_datetime(pd.Series(xs)).map(pd.Timestamp.toordinal).to_numpy(dtype=float)
+    y = [nodos[k] for k in xs]
+    t = pd.to_datetime(pd.Series(fechas)).map(pd.Timestamp.toordinal).to_numpy(dtype=float)
+    vals = np.interp(t, x, y)
+    return [None if (ti < x[0] or ti > x[-1]) else round(float(v), 4) for ti, v in zip(t, vals)]
+
+
+SERIE_INFRA, SERIE_SOBRE = "Precio bajo el valor justo", "Precio sobre el valor justo"
+TEXTO_ILUSTRATIVA = ("Ilustrativa: reconstrucción con el modelo actual, interpolada entre reportes; no point-in-time entre "
+                     "reportes. El último punto (hoy) es el valor justo Medio vigente.")
+
+
+def opciones_historico_compacto(serie: dict | None, esc: dict | None = None, mensaje: str | None = None) -> dict:
+    """Grafica compacta (estilo fiscal.ai / GuruFocus): precio de mercado vs Valor Justo Medio interpolado entre reportes
+    (sin escalones) y sombreado entre ambas lineas: verde donde el precio < valor justo, rojo donde precio > valor justo.
+
+    Series fijas (``set_option`` fusiona sin recrear): base invisible del apilado, ``SERIE_INFRA`` (verde), ``SERIE_SOBRE``
+    (rojo), ``SERIE_VJ`` (con el ancla de hoy marcada) y ``SERIE_PRECIO``. Sin bandas ni proyeccion."""
+    serie = serie or {}
+    fechas = list(serie.get("fechas") or [])
+    vj = interpolar_valor_justo(serie) if fechas else []
+    px = [_num(v) for v in (serie.get("precio") or [])][:len(fechas)]
+    px += [None] * (len(fechas) - len(px))
+    r2 = lambda v: None if v is None else round(v, 2)  # noqa: E731
+    base, verde, rojo = [], [], []
+    for p, v in zip(px, vj):
+        if p is None or v is None:
+            base.append(None), verde.append(None), rojo.append(None)
+            continue
+        base.append(r2(min(p, v)))
+        verde.append(r2(max(v - p, 0.0)))
+        rojo.append(r2(max(p - v, 0.0)))
+
+    def par(vals: list) -> list:
+        return [[f, val] for f, val in zip(fechas, vals)]
+    sombra = {"type": "line", "stack": "sombra", "symbol": "none", "silent": True, "z": 1, "emphasis": {"disabled": True},
+              "lineStyle": {"width": 0}, "tooltip": {"show": False}}
+    ancla = serie.get("ancla") or {}
+    marca: dict[str, Any] = {"data": [], "silent": True, "animation": False, "z": 30}
+    if fechas and _f_pos(ancla.get("valor_justo")) is not None and vj and vj[-1] is not None:
+        marca["data"] = [{"coord": [fechas[-1], r2(vj[-1])], "symbol": "circle", "symbolSize": 9,
+                          "itemStyle": {"color": COLOR_FAIR_VALUE, "borderColor": BG_PANEL, "borderWidth": 2},
+                          "label": {"show": True, "formatter": f"Hoy ${vj[-1]:,.2f}", "position": "top", "align": "right",
+                                    "offset": [6, -2],
+                                    "color": COLOR_FAIR_VALUE, "fontSize": 11, "fontWeight": "bold",
+                                    "backgroundColor": BG_ETIQUETA, "padding": [1, 4]}}]
+    series = [
+        {**sombra, "name": "_base", "data": par(base)},
+        {**sombra, "name": SERIE_INFRA, "data": par(verde), "areaStyle": {"color": con_alfa(OK_TXT, 0.28)},
+         "itemStyle": {"color": con_alfa(OK_TXT, 0.7)}},
+        {**sombra, "name": SERIE_SOBRE, "data": par(rojo), "areaStyle": {"color": con_alfa(ERROR_TXT, 0.30)},
+         "itemStyle": {"color": con_alfa(ERROR_TXT, 0.7)}},
+        {"name": SERIE_VJ, "type": "line", "symbol": "none", "smooth": 0.25, "z": 10, "data": par([r2(v) for v in vj]),
+         "lineStyle": {"width": 2.2, "color": COLOR_FAIR_VALUE}, "itemStyle": {"color": COLOR_FAIR_VALUE},
+         "markPoint": marca},
+        {"name": SERIE_PRECIO, "type": "line", "symbol": "none", "smooth": False, "z": 9, "data": par([r2(v) for v in px]),
+         "lineStyle": {"width": 1.4, "color": COLOR_PRECIO}, "itemStyle": {"color": COLOR_PRECIO}}]
+    eje = {"axisLine": {"lineStyle": {"color": BORDE}}, "axisLabel": {"color": MUTED, "fontSize": 11}}
+    return {**_estilo_base(),
+            "title": {"text": mensaje or "", "left": "center", "top": "middle",
+                      "textStyle": {"color": MUTED, "fontSize": 13, "fontWeight": "normal"}},
+            "grid": {"left": 58, "right": 18, "top": 30, "bottom": 26},
+            "legend": {"data": [SERIE_PRECIO, SERIE_VJ, SERIE_INFRA, SERIE_SOBRE], "top": 2, "itemWidth": 14,
+                       "itemHeight": 8, "textStyle": {"color": TXT, "fontSize": 11}, "icon": "roundRect"},
+            "tooltip": {"trigger": "axis", "backgroundColor": BG_POPUP, "borderColor": BORDE,
+                        "textStyle": {"color": TXT, "fontSize": 12}, "axisPointer": {"type": "line", "lineStyle": {"color": MUTED}},
+                        ":formatter": _js_tooltip_historico()},
+            "xAxis": {"type": "time", **eje, "splitLine": {"show": False}},
+            "yAxis": {"type": "value", "scale": True, **eje, "splitLine": {"lineStyle": {"color": GRILLA}},
+                      "axisLabel": {"color": MUTED, "fontSize": 11, ":formatter": "(v) => '$' + Math.round(v).toLocaleString('en-US')"}},
+            "dataZoom": [{"type": "inside", "xAxisIndex": 0, "filterMode": "filter"}],
+            "series": series}
+
+
 # --- Texto explicativo de los modelos (pestana Valor Justo, acordeon colapsable) ---------------------------------------
 def _expl_modelos() -> dict[str, str]:
     t = fv.TOPE_MARGEN
@@ -1115,15 +1502,50 @@ def _expl_modelos() -> dict[str, str]:
         "dcf_5y_revenue": "Proyecta ingresos 5 años y los convierte en FCF con el margen histórico (con tope).",
         "dcf_10y_revenue": f"Proyecta ingresos {fv.N_ANIOS_DCF} años; el margen FCF converge a la mediana histórica "
                            f"(tope {_pct(t['medio'], 0)} / {_pct(t['pesimista'], 0)}).",
-        "pe": "Ganancia por acción (EPS) x P/E objetivo (mediana histórica propia recortada, mezclada con el sector).",
+        "pe": "Ganancia por acción (EPS) x P/E objetivo (mediana histórica propia recortada, mezclada con el sector). Si el "
+              "EPS contable (GAAP) está muy por debajo del esperado (p. ej. por la amortización de intangibles de una "
+              "adquisición, como AVGO con VMware), mezcla el EPS forward de los analistas, descontado un año y con el "
+              "múltiplo acotado por el sector.",
         "ev_ebitda": "EBITDA x EV/EBITDA objetivo, menos la deuda neta, por acción.",
         "ev_revenue": "Ingresos x EV/Ingresos objetivo, menos la deuda neta, por acción.",
+        "ev_ocf": "Flujo de caja operativo (OCF) x EV/OCF objetivo, menos la deuda neta, por acción. El OCF no resta la "
+                  "amortización de adquisiciones ni las inversiones del año: complementa al P/E y al P/FCF cuando el beneficio "
+                  "contable o el capex lo distorsionan.",
         "pb": "Valor contable por acción x P/B objetivo.",
         "p_fcf": "FCF por acción x P/FCF objetivo.",
         "ddm": "Modelo de dividendos de Gordon: dividendo siguiente / (ke - g).",
         "epv": "Valor actual de las ganancias normalizadas SIN crecimiento (Greenwald); es un piso de crecimiento cero.",
         "graham": f"Raíz de {_es(fv.GRAHAM_FACTOR, 1)} x EPS x valor contable por acción.",
         "lynch": "PEG = 1: EPS x crecimiento del EPS (%), con tope de crecimiento (25 % Medio / 15 % Pesimista)."}
+
+
+def regla_pesos_familias() -> str:
+    """La regla de ponderacion dinamica de familias en lenguaje simple (constantes leidas del motor)."""
+    exp = fv.PESO_FAMILIA_EXPONENTE
+    potencia = "la raíz cuadrada" if abs(exp - 0.5) < 1e-9 else f"la potencia {_es(exp, 2)}"
+    ej = fv.pesos_familias_dinamicos({"DCF": 6, "Múltiplos": 5, "Valor / Dividendos": 1})
+    return (f"Cada familia pesa según cuántos modelos aporta, pero con rendimientos decrecientes: su peso es proporcional a "
+            f"{potencia} del número de modelos usados (contando como máximo {fv.N_CAP_FAMILIA}) y ninguna familia presente "
+            f"baja del {_pct(fv.PESO_FAMILIA_MIN, 0)}. Ejemplo: 6 DCF, 5 Múltiplos y 1 de Valor pesan: "
+            + " · ".join(f"{g} {_pct(w, 0)}" for g, w in ej.items())
+            + ". Así 6 DCF parecidos (comparten WACC, g y crecimiento) no valen 6 veces más que un solo modelo de Valor, y una "
+              "familia con 1 modelo tampoco pesa lo mismo que una con 6.")
+
+
+def texto_pesos_familias(agg: dict | None) -> str:
+    """Linea compacta con los pesos REALES del ticker: "Peso de cada familia: DCF 43 % (n=6) · Múltiplos 39 % (n=5) ·
+    Valor / Dividendos 18 % (n=1)". Vacia sin consolidado; con ``metodo`` = promedio simple lo dice."""
+    agg = agg or {}
+    if agg.get("fair_value") is None:
+        return ""
+    if agg.get("metodo") == "promedio_simple":
+        return "Consolidado: promedio simple de los modelos (no traen familia para ponderar)."
+    pesos, n = agg.get("pesos_familias") or {}, agg.get("n_por_familia") or {}
+    if not pesos:
+        return ""
+    orden = [g for g in fv.GRUPOS if g in pesos] + [g for g in pesos if g not in fv.GRUPOS]
+    return "Peso de cada familia en el valor justo: " + " · ".join(
+        f"{g} {_es(pesos[g] * 100, 0)} %" + (f" (n={n[g]})" if g in n else "") for g in orden)
 
 
 def explicacion_modelos(modelos: list[dict] | None = None) -> dict:
@@ -1135,7 +1557,8 @@ def explicacion_modelos(modelos: list[dict] | None = None) -> dict:
                                      f"Depende de tus supuestos de futuro (crecimiento, márgenes, WACC, g)."),
         ("Múltiplos", f"Compara con lo que el mercado pagó antes por la misma empresa (mediana histórica propia, "
                       f"{_pct(fv.PESO_MULTIPLO_PROPIO, 0)}) y por su sector ({_pct(1 - fv.PESO_MULTIPLO_PROPIO, 0)}), dentro de "
-                      f"rangos fijos (P/E {_es(rg['pe'][0], 0)}-{_es(rg['pe'][1], 0)})."),
+                      f"rangos fijos (P/E {_es(rg['pe'][0], 0)}-{_es(rg['pe'][1], 0)}). Incluye "
+                      f"{', '.join(n for _i, n, f in fv.MODELOS if f == 'Múltiplos')}."),
         ("Valor / Dividendos", "Reglas clásicas (EPV, Graham, Lynch) y el modelo de dividendos: valoran por lo que gana "
                                "hoy o paga, con sesgos propios; en empresas de alto crecimiento suelen dar por debajo del precio.")]
     expl = _expl_modelos()
@@ -1146,25 +1569,19 @@ def explicacion_modelos(modelos: list[dict] | None = None) -> dict:
     return {"familias": familias, "modelos": lista, "no_aplican": no}
 
 def texto_ayuda_historico() -> list[str]:
-    """Texto del acordeon «? Cómo interpretar esta gráfica» (las cifras salen de las constantes del motor)."""
+    """Texto del acordeon «? Cómo interpretar esta gráfica» de la grafica COMPACTA (cifras leidas del motor)."""
     return [
-        "Qué muestra: el Valor Justo del Escenario Medio a lo largo del tiempo (línea rosa), el precio de mercado (línea blanca) "
-        "y seis bandas alrededor del valor justo: ±10 %, ±20 % y ±30 %.",
-        "Bandas de sobrevaloración (cian, +10 a +30 %): cuando el precio entra en ellas cotiza por encima del valor justo; "
-        "cuanto más arriba, mayor la sobrevaloración según el modelo.",
-        "Bandas de margen de seguridad (magenta, −10 a −30 %): el precio por debajo del valor justo; cuanto más abajo, mayor el "
-        "colchón frente a que los supuestos fallen. La línea discontinua naranja es el Piso fundamental (Escenario Pesimista actual).",
-        f"Es una reconstrucción con el modelo ACTUAL, no un dato histórico publicado. Causal: cada punto usa solo reportes "
-        f"ya públicos ({fv.REZAGO_PUBLICACION_DIAS} días de rezago) y se mantiene entre reportes con una transición suave de "
-        f"{fv.TRANSICION_DIAS} días (sin mirar al futuro). Ancla final: el último punto es el valor justo de hoy y es lo único "
-        f"que no es point-in-time (usa el último balance y el crecimiento forward de yfinance).",
+        "Qué muestra: el precio de mercado (línea blanca) y el Valor Justo del Escenario Medio (línea rosa) a lo largo del "
+        "tiempo. Sombreado verde: el precio estaba por debajo del valor justo; rojo: por encima.",
+        "Es ILUSTRATIVA: una reconstrucción con el modelo ACTUAL, no un dato histórico publicado. Cada reporte trimestral se "
+        f"valora con lo ya público en su fecha de publicación (cierre + {fv.REZAGO_PUBLICACION_DIAS} días) y la curva une esos "
+        "puntos con rectas (interpolada entre reportes, sin escalones). Por eso entre dos reportes NO es point-in-time: usa "
+        "el reporte siguiente.",
+        "Ancla final: el último punto («Hoy») es el valor justo Medio vigente (último balance y crecimiento forward de "
+        "yfinance); coincide con la tarjeta y con la línea de Análisis.",
         "Los parámetros de mercado (Rf ^TNX, ERP, beta, sector) y los sliders son los vigentes en todas las fechas: no son "
         "point-in-time.",
-        f"La línea punteada a 12 meses es ILUSTRATIVA, no una predicción: hace crecer el valor justo actual a una tasa fija "
-        f"({_pct(fv.PROYECCION_AMORTIGUACION, 0)} del crecimiento de etapa 1 + {_pct(1 - fv.PROYECCION_AMORTIGUACION, 0)} de g∞, "
-        f"tope {_pct(fv.PROYECCION_TOPE, 0)}).",
-        "Rueda del ratón: zoom; deslizador inferior: rango; el cursor muestra fecha, precio, valor justo medio y % "
-        "sobre/infravalorado en esa fecha."]
+        "Rueda del ratón: zoom; el cursor muestra fecha, precio, valor justo medio y % sobre/infravalorado en esa fecha."]
 
 
 def texto_slider(clave: str) -> str:
@@ -1670,7 +2087,8 @@ def _seccion_valor_justo() -> dict:
             f"«5 años» son el mismo motor con el valor terminal en el año {fv.N_ANIOS_DCF_CORTO}. En el ejemplo "
             f"(crecimiento de etapa 1 de {_pct(ej['g1'])}): **{_es(ej['dcf'], 1)} USD** (Medio) y **{_es(ej['dcf_pes'], 1)} USD** "
             f"(Pesimista).",
-            f"**Múltiplos** ({n_fam['Múltiplos']} modelos: P/E, EV/EBITDA, EV/Ingresos, P/B, P/FCF). *Analogía:* tasar una "
+            f"**Múltiplos** ({n_fam['Múltiplos']} modelos: {', '.join(n for _i, n, f in fv.MODELOS if f == 'Múltiplos')}). "
+            f"*Analogía:* tasar una "
             f"casa por lo que se paga por casas parecidas. El múltiplo objetivo es la **mediana recortada** de los múltiplos "
             f"históricos propios, acotada a rangos fijos (P/E {_es(rg['pe'][0], 0)}-{_es(rg['pe'][1], 0)}, EV/EBITDA "
             f"{_es(rg['ev_ebitda'][0], 0)}-{_es(rg['ev_ebitda'][1], 0)}, EV/Ingresos {_es(rg['ev_revenue'][0], 1)}-"
@@ -1679,7 +2097,13 @@ def _seccion_valor_justo() -> dict:
             f"{_pct(1 - fv.PESO_MULTIPLO_PROPIO, 0)} con un benchmark sectorial. Ese benchmark es una **aproximación fijada a "
             f"mano** (no un dato de mercado en vivo), con fecha {fv.BENCHMARK_FECHA}. En el ejemplo, con P/E histórico "
             f"mediano de 15, el P/E da **{_es(ej['pe'], 1)} USD** (Medio) y **{_es(ej['pe_pes'], 1)} USD** (Pesimista, con "
-            f"{_pct(cm['pesimista'], 0)} de compresión).",
+            f"{_pct(cm['pesimista'], 0)} de compresión). **P/E con EPS forward:** si el EPS contable (GAAP) de los últimos "
+            f"12 meses es claramente menor que el esperado por los analistas (cociente por debajo de "
+            f"{_es(fv.PE_FWD_R_INICIO, 2)}; mezcla completa por debajo de {_es(fv.PE_FWD_R_TOTAL, 2)}), el P/E mezcla el EPS "
+            f"forward descontado un año: la amortización de intangibles de una gran adquisición (AVGO con VMware) castiga el "
+            f"EPS GAAP sin reducir la caja que genera el negocio. Un crecimiento normal no activa la mezcla (pagaría el "
+            f"crecimiento dos veces). **EV/OCF** (rango {_es(rg['ev_ocf'][0], 0)}-{_es(rg['ev_ocf'][1], 0)}x, si el motor lo "
+            f"define) valora el flujo de caja operativo, que tampoco resta esa amortización.",
             f"**Dividendos** ({n_fam['Dividendos']} modelo: DDM de Gordon). Valora la acción por los dividendos que paga. Solo "
             f"aplica a empresas que pagan un dividendo relevante (al menos {_pct(fv.DDM_RENDIMIENTO_MIN, 0)} de rendimiento).",
             f"**Valor** ({n_fam['Valor']} modelos: EPV de Greenwald, Graham y Lynch). Son reglas clásicas, pero NO son "
@@ -1689,18 +2113,20 @@ def _seccion_valor_justo() -> dict:
             f"Graham: raíz de {_es(fv.GRAHAM_FACTOR, 1)} x EPS x valor contable = **{_es(ej['graham'], 1)} USD**."]},
         "### El valor justo consolidado y el margen de seguridad",
         f"Se filtran los modelos activos y válidos, con {fv.MIN_MODELOS_IQR} o más se descartan los outliers (IQR) y el "
-        f"valor justo es el **promedio que iguala el peso de cada familia**: un tercio DCF, un tercio Múltiplos y un tercio "
-        f"Valor / Dividendos (si una familia no tiene modelos, se reparte entre las demás). **Ya no es el promedio simple** "
-        f"de los modelos: así los 6 DCF no pesan el doble que los demás. La mediana y el promedio simple se muestran solo "
-        f"como información complementaria. Los botones «Solo DCF» y «Solo Múltiplos» muestran visiones distintas del mismo "
-        f"negocio y pueden diferir mucho.",
-        {"ejemplo": f"Con esos tres números (DCF, P/E y Graham, una por familia) el Escenario Medio es "
+        f"valor justo es un **promedio ponderado por familias** (DCF, Múltiplos y Valor / Dividendos). "
+        + regla_pesos_familias()
+        + " No es el promedio simple de los modelos (ahí los DCF dominarían) ni el promedio que iguala el peso de cada "
+          "familia (1/3 fijo, donde un único modelo pesaría como seis); ese promedio igualado, la mediana y el promedio "
+          "simple se muestran solo como información complementaria. La tarjeta muestra los pesos reales del ticker. Los "
+          "botones «Solo DCF» y «Solo Múltiplos» muestran visiones distintas del mismo negocio y pueden diferir mucho.",
+        {"ejemplo": f"Con esos tres números (DCF, P/E y Graham: un modelo por familia, así que las tres pesan lo mismo) el "
+                    f"Escenario Medio es "
                     f"**{_es(agg['fair_value'], 1)} USD** y el Pesimista **{_es(pes['fair_value'], 1)} USD**. El **margen de "
                     f"seguridad** es un descuento voluntario por prudencia (por defecto {_pct(mos, 0)}) sobre el Medio: "
                     f"{_es(agg['fair_value'], 1)} x (1 - {_es(mos, 2)}) = **{_es(agg['margin_of_safety_price'], 1)} USD**. "
                     f"Es el precio al que el modelo todavía deja ese colchón por si los supuestos fallan."},
         f"**Potencial (Upside):** (valor justo - precio) / precio. Positivo = el precio está por debajo del valor "
-        f"estimado; negativo = por encima. No es una predicción de que el precio converja. La tarjeta «Diagnóstico» dice "
+        f"estimado; negativo = por encima. No es una predicción de que el precio converja. La etiqueta de diagnóstico dice "
         f"«Sobrevalorada» si el precio está {_pct(UMBRAL_DIAGNOSTICO, 0)} o más por encima del valor justo Medio, "
         f"«Infravalorada» si está {_pct(UMBRAL_DIAGNOSTICO, 0)} o más por debajo y «En línea» entre ambos.",
         "### Incertidumbre (CV) y outliers",
@@ -1714,13 +2140,29 @@ def _seccion_valor_justo() -> dict:
         f"Un outlier queda excluido mientras haya {fv.MIN_MODELOS_IQR} o más modelos válidos; con menos ya no se filtra. "
         f"Puedes desactivar cualquier modelo con su casilla (si desactivas otros hasta quedar con menos de "
         f"{fv.MIN_MODELOS_IQR}, el filtro deja de aplicarse y el outlier vuelve a contar).",
-        "### El gráfico histórico con bandas",
-        f"Es una **reconstrucción con el modelo actual**, no un dato publicado. Es **causal**: cada punto usa solo reportes "
-        f"ya públicos ({fv.REZAGO_PUBLICACION_DIAS} días de rezago) y se mantiene entre reportes con una transición suave de "
-        f"{fv.TRANSICION_DIAS} días (sin mirar al futuro). El último punto es el **ancla**: el valor justo de hoy, que usa el "
-        f"último balance y el crecimiento forward de yfinance y es lo único que no es point-in-time. La tasa libre de riesgo, "
-        f"la prima de riesgo, la beta, el sector y los sliders son los vigentes en todas las fechas (**no son point-in-time**). "
-        f"La proyección a 12 meses (línea punteada) es **ilustrativa**, no una predicción.",
+        "### La tarjeta de la pestaña Valor Justo",
+        f"Cuatro cifras: **valor justo promedio** (Escenario Medio, con el precio de margen de seguridad debajo), "
+        f"**Upside** (verde si el precio está por debajo del valor justo, rojo si está por encima; «Infravalorada» o "
+        f"«Sobrevalorada» a partir de ±{_pct(UMBRAL_DIAGNOSTICO, 0)}), **incertidumbre** (Baja / Media / Alta según el CV) y "
+        f"**rango** (del piso Pesimista al máximo de los modelos válidos). Debajo, tres pistas con la **misma escala**: el "
+        f"rango de 52 semanas con el precio, los objetivos de analistas (si hay cobertura) y el rango de los modelos con el "
+        f"valor justo Medio; la línea vertical tenue es el precio actual.",
+        "### La gráfica histórica (compacta)",
+        f"Precio frente a valor justo Medio, con sombreado verde (precio por debajo) o rojo (por encima). Es una "
+        f"**reconstrucción ilustrativa con el modelo actual**, no un dato publicado: cada reporte se valora de forma "
+        f"**causal** con lo ya público en su fecha ({fv.REZAGO_PUBLICACION_DIAS} días de rezago) y entre reportes la curva se "
+        f"interpola en línea recta, así que entre dos reportes no es point-in-time. El último punto es el **ancla**: el valor "
+        f"justo de hoy, que usa el último balance y el crecimiento forward de yfinance. La tasa libre de riesgo, la prima de "
+        f"riesgo, la beta, el sector y los sliders son los vigentes en todas las fechas (**no son point-in-time**). El motor "
+        f"sigue calculando las bandas de ±10/20/30 % y la proyección a 12 meses, que es **ilustrativa**, no una predicción; "
+        f"la gráfica compacta no las dibuja.",
+        "### ADRs y empresas que reportan en otra moneda",
+        "Si la empresa reporta en una moneda distinta de la de cotización (ASML en euros, TSM en dólares taiwaneses), todos "
+        "los importes de los estados se convierten con el **tipo de cambio vigente** (par de yfinance, p. ej. EURUSD=X) y "
+        "se ajustan por el **ratio ADR** (cuántas acciones ordinarias representa cada título cotizado). El tipo de cambio "
+        "**histórico** de cada reporte no se aplica: la serie histórica y los múltiplos pasados usan el mismo cambio de "
+        "hoy, y los avisos de la pestaña lo indican. Un emisor extranjero sin 10-Q trimestrales tiene menos puntos en la "
+        "gráfica histórica.",
         "### No es lo mismo que los niveles de compra técnicos (y cómo se complementan)",
         "Los **niveles técnicos** (zonas N1-N4) responden *dónde* dejar órdenes límite según estructuras de precio y "
         "volumen. El **valor justo** responde *cuánto parece valer* el negocio según sus cifras. Son preguntas "
@@ -2331,7 +2773,7 @@ class Vista:
         with ui.tab_panels(self.tabs, value=t_an).classes("w-full bg-transparent"):
             with ui.tab_panel(t_an):
                 self._panel_analisis()
-            with ui.tab_panel(t_vj):
+            with ui.tab_panel(t_vj).classes("vj-tarjeta"):   # contenedor de las container queries (responsivo)
                 self._panel_valor_justo()
             with ui.tab_panel(t_wl):
                 self._panel_watchlist()
@@ -2415,45 +2857,97 @@ class Vista:
                      "lateral hace el análisis completo.").classes("text-caption txt-muted")
         self.vj_fila_calc = fila_calc
         self.vj_fila_calc.visible = False
-        # ---- Bloque 1: resumen ejecutivo (4 tarjetas KPI)
+        # ---- Bloque 1: tarjeta "Fair Value" (4 KPIs en grid: 4 columnas, 2x2 en anchos medianos, 1 en estrechos)
         self.vj_kpi, self.vj_kpi_sub = {}, {}
-        with ui.row().classes("w-full gap-3 items-stretch no-wrap overflow-auto").props("data-bloque=kpis"):
-            for clave, titulo in (("precio", "Precio actual"), ("fair", "Valor justo (Escenario Medio)"),
-                                  ("piso", "Piso fundamental (Escenario Pesimista)"), ("diag", "Diagnóstico de valoración")):
-                with ui.card().classes("grow min-w-[200px] p-3 gap-1").props(f"data-kpi={clave}"):
-                    ui.label(titulo).classes("text-caption txt-muted")
-                    self.vj_kpi[clave] = ui.label("n/d").classes("vj-kpi-valor")
-                    if clave == "diag":
-                        self.vj_kpi["incert"] = ui.label("").classes("text-caption")
-                    self.vj_kpi_sub[clave] = ui.label("").classes("text-caption txt-muted").style("white-space: normal")
+        with ui.element("div").classes("vj-kpis").props("data-bloque=kpis"):
+            with ui.card().classes("p-3 gap-1").props("data-kpi=fair"):
+                ui.label("Valor justo promedio (Escenario Medio)").classes("text-caption txt-muted")
+                self.vj_kpi["fair"] = ui.label("n/d").classes("vj-kpi-grande vj-fair")
+                self.vj_kpi_sub["fair"] = ui.label("").classes("text-caption txt-muted").style("white-space: normal")
+            with ui.card().classes("p-3 gap-1").props("data-kpi=upside"):
+                ui.label("Potencial (Upside)").classes("text-caption txt-muted")
+                self.vj_up = ui.label("n/d").classes("vj-kpi-grande vj-up-nd").props("data-vj=upside")
+                self.vj_kpi["diag"] = ui.label("n/d").classes("text-caption")
+                with ui.row().classes("items-baseline gap-1 no-wrap"):
+                    ui.label("Precio actual").classes("text-caption txt-muted")
+                    self.vj_kpi["precio"] = ui.label("n/d").classes("text-body2").style("font-weight:600")
+                    self.vj_kpi_sub["precio"] = ui.label("").classes("text-caption txt-muted")
+            with ui.card().classes("p-3 gap-1").props("data-kpi=incert"):
+                ui.label("Incertidumbre (dispersión de los modelos)").classes("text-caption txt-muted")
+                with ui.row().classes("items-center"):
+                    self.vj_kpi["incert"] = ui.label("").classes("vj-mayus").props("data-vj=incert")
+                self.vj_kpi_sub["incert"] = ui.label("").classes("text-caption txt-muted").style("white-space: normal")
+            with ui.card().classes("p-3 gap-1").props("data-kpi=rango"):
+                ui.label("Rango (Spread)").classes("text-caption txt-muted")
+                with ui.row().classes("items-baseline gap-2 no-wrap"):
+                    self.vj_kpi["piso"] = ui.label("n/d").classes("vj-kpi-valor")
+                    ui.label("→").classes("txt-muted")
+                    self.vj_techo = ui.label("n/d").classes("vj-kpi-valor").props("data-vj=techo")
+                self.vj_kpi_sub["piso"] = ui.label("").classes("text-caption txt-muted").style("white-space: normal")
         self.vj_kpi["fair"].tooltip("Escenario Medio: supuestos de escenario fijados de antemano (WACC con ^TNX/Blume/ERP, "
                                     "DCF de 10 años en 2 etapas). No es un precio objetivo ni una predicción.")
-        self.vj_kpi["piso"].tooltip("Escenario Pesimista: estrés duro (WACC mínimo "
+        self.vj_kpi["piso"].tooltip("Piso fundamental = Escenario Pesimista: estrés duro (WACC mínimo "
                                     f"{_pct(fv.WACC_PESIMISTA_MIN, 1)}, crecimiento topado a "
                                     f"{_pct(fv.TOPE_CRECIMIENTO_ETAPA1['pesimista'], 0)}, múltiplos "
                                     f"{_pct(fv.COMPRESION_MULTIPLOS['pesimista'], 0)}). No es un «peor caso realista».")
+        self.vj_techo.tooltip("Techo = el máximo de los modelos válidos usados en el Escenario Medio (sin outliers ni "
+                              "desactivados).")
         self.vj_kpi["diag"].tooltip(f"Sobrevalorada: el precio está {_pct(UMBRAL_DIAGNOSTICO, 0)} o más por encima del valor "
                                     f"justo Medio. Infravalorada: {_pct(UMBRAL_DIAGNOSTICO, 0)} o más por debajo. Entre ambos: "
                                     "En línea. Es una etiqueta de lectura rápida, no una recomendación.")
-        self.vj_comp = ui.column().classes("gap-0 w-full").props("data-vj=complementarias")
-        # ---- Bloque 2: grafico historico con bandas (ancho completo)
+        self.vj_kpi["incert"].tooltip(f"Coeficiente de variación (CV) de los modelos usados: Baja < {_es(fv.CV_BAJO, 2)}, "
+                                      f"Alta > {_es(fv.CV_ALTO, 2)} o menos de {fv.MIN_MODELOS_CONFIABLE} modelos.")
+        # Pesos reales de cada familia en el consolidado (ponderacion dinamica del motor)
+        self.vj_pesos = ui.label("").classes("text-caption txt-muted").props("data-vj=pesos-familias")
+        self.vj_pesos.tooltip(regla_pesos_familias())
+        # Avisos de datos del motor (moneda/FX de ADRs, datos descartados...): compactos, bajo los KPIs
+        self.vj_avisos_datos = ui.column().classes("gap-0 w-full").props("data-vj=avisos-datos")
+        # ---- Bloque 2: 3 pistas de rango con escala comun (Mercado, Analistas, Modelos)
+        self.vj_pista_html, self.vj_pista_sub = {}, {}
+        with ui.card().classes("w-full p-3 gap-2").props("data-bloque=pistas"):
+            with ui.row().classes("w-full items-baseline justify-between"):
+                ui.label("Rangos comparados (misma escala)").classes("text-subtitle2")
+                self.vj_escala = ui.label("").classes("text-caption txt-muted").props("data-vj=escala")
+            for id_, titulo in (("mercado", "Rango de Mercado"), ("analistas", "Objetivos de Analistas"),
+                                ("modelos", "Modelos de Valoración")):
+                with ui.element("div").classes("vj-pistas-fila").props(f"data-fila-pista={id_}"):
+                    with ui.column().classes("gap-0"):
+                        ui.label(titulo).classes("text-body2").style("font-weight:600")
+                        if id_ == "modelos":
+                            self.vj_pista_sub[id_] = ui.label("").classes("vj-pista-link") \
+                                .props("data-accion=vj-ver-modelos tabindex=0 role=button") \
+                                .on("click", lambda _e: self._vj_ver_modelos()) \
+                                .on("keydown.enter", lambda _e: self._vj_ver_modelos())
+                            self.vj_pista_sub[id_].tooltip("Ver y activar/desactivar los modelos (detalle debajo)")
+                        else:
+                            self.vj_pista_sub[id_] = ui.label("").classes("vj-pista-sub")
+                    self.vj_pista_html[id_] = ui.html("", sanitize=False).classes("w-full")
+            ui.label("La línea vertical tenue es el precio actual. Cifra grande = marcador (precio, objetivo medio, valor "
+                     "justo Medio); debajo, mínimo y máximo de cada rango.").classes("text-caption txt-muted")
+            self.vj_comp = ui.column().classes("gap-0 w-full").props("data-vj=complementarias")
+            with ui.expansion("Cómo leer esta tarjeta", icon="help_outline").props("dense data-exp=vj-guia") \
+                    .classes("w-full modelo-sec"):
+                for linea in texto_guia_tarjeta():
+                    ui.label(linea).classes("text-caption")
+        # ---- Bloque 3: grafica historica COMPACTA (precio vs valor justo Medio, sombreado verde/rojo)
         with ui.card().classes("w-full p-3 gap-1").props("data-bloque=historico"):
             with ui.row().classes("w-full items-center justify-between no-wrap"):
-                ui.label("Valor justo histórico con bandas de ±10 / 20 / 30 % (Escenario Medio)").classes("text-subtitle2")
+                ui.label("Precio vs valor justo Medio (ilustrativa)").classes("text-subtitle2")
                 self.vj_cargando = ui.row().classes("items-center gap-1 no-wrap").props("data-vj=cargando")
                 with self.vj_cargando:
                     ui.spinner(size="sm")
                     ui.label("Reconstruyendo la serie histórica…").classes("text-caption txt-muted")
                 self.vj_cargando.visible = False
-            self.vj_hist = ui.echart(opciones_historico(None, None, "Pulsa Recalcular para analizar un ticker")) \
-                .classes("w-full vj-hist").style("height: 460px").props("data-grafico=vj-historico")
+            self.vj_hist = ui.echart(opciones_historico_compacto(None, None, "Pulsa Recalcular para analizar un ticker")) \
+                .classes("w-full vj-hist").style("height: 250px").props("data-grafico=vj-historico")
+            ui.label(TEXTO_ILUSTRATIVA).classes("text-caption txt-muted").props("data-vj=ilustrativa")
             self.vj_hist_nota = ui.label("").classes("text-caption txt-aviso").props("data-vj=hist-nota")
             with ui.expansion("? Cómo interpretar esta gráfica").props("dense data-exp=vj-ayuda").classes("w-full modelo-sec"):
                 for linea in texto_ayuda_historico():
                     ui.label(linea).classes("text-caption")
                 self.vj_hist_notas = ui.column().classes("gap-0 w-full").props("data-vj=hist-notas")
         # ---- Bloque 3: desglose y controles (acordeones colapsados por defecto)
-        with ui.row().classes("w-full gap-4 items-start no-wrap").props("data-bloque=desglose"):
+        with ui.element("div").classes("vj-desglose").props("data-bloque=desglose"):
             with ui.column().classes("gap-2").style("flex: 7 1 0; min-width: 0"):
                 with ui.expansion("Valor por modelo: Escenario Medio vs Pesimista", icon="bar_chart") \
                         .props("dense data-exp=vj-barras").classes("w-full modelo-sec") as exp_b:
@@ -2468,6 +2962,7 @@ class Vista:
             with ui.column().classes("gap-2").style("flex: 5 1 0; min-width: 0"):
                 with ui.expansion("Activar / Desactivar modelos", icon="checklist") \
                         .props("dense data-exp=vj-modelos").classes("w-full modelo-sec") as exp_m:
+                    self.vj_exp_modelos = exp_m
                     with ui.row().classes("gap-1"):
                         ui.button("Todos", on_click=lambda: self._vj_seleccionar(list(fv.IDS_MODELOS))) \
                             .props("dense outline size=sm data-accion=vj-todos")
@@ -2823,11 +3318,10 @@ class Vista:
         self.vj_serie = serie
         ok = bool(serie and serie.get("fechas"))
         msg = mensaje or (None if ok else "Sin datos suficientes para reconstruir la serie histórica")
-        self._echart_set(self.vj_hist, opciones_historico(serie if ok else None, self.vj_esc, msg))
-        piso = _num(((self.vj_esc or {}).get("pesimista") or {}).get("fair_value"))
-        bajo = [v for v in ((serie or {}).get("bandas") or {}).get("-30%", []) if v is not None]
-        self.vj_hist_nota.text = (f"El Piso fundamental (${piso:,.2f}) queda por debajo del rango visible del gráfico."
-                                  if ok and piso is not None and bajo and piso < min(bajo) else "")
+        self._echart_set(self.vj_hist, opciones_historico_compacto(serie if ok else None, self.vj_esc, msg))
+        n_rep = len((serie or {}).get("puntos_trimestrales") or [])
+        self.vj_hist_nota.text = ("Con menos de 2 reportes trimestrales utilizables la curva es la del motor (sin "
+                                  "interpolar)." if ok and n_rep < 1 else "")
         self.vj_hist_notas.clear()
         with self.vj_hist_notas:
             for n in (serie or {}).get("notas") or []:
@@ -2856,8 +3350,12 @@ class Vista:
                     self.vj_kpi[k].text = "n/d" if k != "incert" else ""
                 for k in self.vj_kpi_sub:
                     self.vj_kpi_sub[k].text = ""
-                self.vj_kpi["diag"].classes(remove="vj-badge vj-dx-infra vj-dx-linea vj-dx-sobre vj-dx-debil")
+                self.vj_kpi["diag"].classes(remove="vj-badge vj-mini vj-dx-infra vj-dx-linea vj-dx-sobre vj-dx-debil")
                 self.vj_kpi["incert"].classes(remove="vj-badge vj-baja vj-media vj-alta")
+                self.vj_up.text, self.vj_techo.text, self.vj_pesos.text = "n/d", "n/d", ""
+                self.vj_up.classes(remove="vj-up-pos vj-up-neg vj-tenue", add="vj-up-nd")
+                self._vj_pintar_pistas(None, None)
+                self._vj_pintar_avisos_datos()
                 for fila in self.vj_rows.values():
                     fila["chk"].set_enabled(False)
                     fila["precio"].text = "n/d"
@@ -2875,36 +3373,50 @@ class Vista:
                                       "Pulsa Recalcular para analizar un ticker")
                 return
             self.vj_msg.text = ""
-            med, pes = esc["medio"], esc["pesimista"]
-            fair, up = med.get("fair_value"), med.get("upside_pct")
-            self.vj_kpi["precio"].text = _fmt(px, "${:,.2f}")
-            self.vj_kpi_sub["precio"].text = "Último cierre"
+            med = esc["medio"]
+            px = px if px is not None else _f_pos(self.vj_entradas.precio if self.vj_entradas else None)
+            k = resumen_tarjeta(esc, px, self.vj_params.margen_seguridad)
+            fair = k["fair"]
+            # KPI 1: valor justo promedio (Medio) + precio con el margen de seguridad vigente
             self.vj_kpi["fair"].text = _fmt(fair, "${:,.2f}")
             self.vj_kpi_sub["fair"].text = ("" if fair is None else
                                             f"Con margen de seguridad {_es(self.vj_params.margen_seguridad * 100, 0)} %: "
-                                            f"{_fmt(med.get('margin_of_safety_price'), '${:,.2f}')}")
-            self.vj_kpi["piso"].text = _fmt(pes.get("fair_value"), "${:,.2f}")
-            up_p = pes.get("upside_pct")
-            self.vj_kpi_sub["piso"].text = ("" if pes.get("fair_value") is None else
-                                            (f"{up_p:+.1f} % vs precio · " if up_p is not None else "")
-                                            + "estrés duro, no un peor caso realista")
-            dx = diagnostico_valoracion(px, fair, med.get("incertidumbre") if fair is not None else None, med.get("n_usados"))
+                                            f"{_fmt(k['mos_precio'], '${:,.2f}')}")
+            # KPI 2: Upside verde/rojo + frase de diagnostico (atenuada con soporte debil) + precio actual
+            self.vj_up.text = "n/d" if k["upside_pct"] is None else f"{k['upside_pct']:+.1f} %"
+            self.vj_up.classes(remove="vj-up-pos vj-up-neg vj-up-nd vj-tenue", add=k["clase_up"] + (" vj-tenue" if k["debil"] else ""))
+            self.vj_up.props(f"data-signo={k['clase_up'][6:]}")
+            self.vj_kpi["precio"].text = _fmt(px, "${:,.2f}")
+            self.vj_kpi_sub["precio"].text = "último cierre"
+            dx = k["diag"]
             d = self.vj_kpi["diag"]
-            d.classes(remove="vj-badge vj-dx-infra vj-dx-linea vj-dx-sobre vj-dx-debil")
-            d.text = dx["texto"] + (f" · {dx['debil']}" if dx["debil"] else "")
+            d.classes(remove="vj-badge vj-mini vj-dx-infra vj-dx-linea vj-dx-sobre vj-dx-debil")
+            d.text = frase_diagnostico(dx)
             if dx["clave"]:   # soporte debil: badge atenuado (borde punteado), el diagnostico se lee igual en el texto
-                d.classes("vj-badge " + ("vj-dx-debil" if dx["debil"] else f"vj-dx-{dx['clave']}"))
+                d.classes("vj-badge vj-mini " + ("vj-dx-debil" if dx["debil"] else f"vj-dx-{dx['clave']}"))
             d.props(f"data-diag={dx['clave'] or 'nd'}")
-            niv = med.get("incertidumbre") if fair is not None else None
+            # KPI 3: incertidumbre (badge de color) + CV y numero de modelos
+            niv = k["incertidumbre"]
             self.vj_kpi["incert"].classes(remove="vj-badge vj-baja vj-media vj-alta")
-            self.vj_kpi["incert"].text = f"Incertidumbre {niv}" if niv else ""
+            self.vj_kpi["incert"].text = f"Incertidumbre {niv}" if niv else "n/d"
             if niv:
                 self.vj_kpi["incert"].classes("vj-badge " + {"Baja": "vj-baja", "Media": "vj-media", "Alta": "vj-alta"}[niv])
-            cv = med.get("cv")
-            self.vj_kpi_sub["diag"].text = (med.get("motivo") or (
-                f"Upside {_fmt(up, '{:+.1f}')} % · {med['n_usados']} modelos usados de {med['n_validos']} válidos"
-                + ("" if cv is None else f" · CV {_es(cv, 2)}")
-                + (f" · outliers: {len(med['modelos_outlier'])}" if med["modelos_outlier"] else "")))
+            cv = k["cv"]
+            self.vj_kpi_sub["incert"].text = (
+                ("CV n/d" if cv is None else f"CV {_es(cv, 2)}") + f" · {med['n_usados']} modelos usados de {med['n_validos']} válidos"
+                + (f" · outliers: {len(med['modelos_outlier'])}" if med["modelos_outlier"] else "")
+                + (f" · {med['motivo']}" if med.get("motivo") else ""))
+            # KPI 4: rango (spread) del piso Pesimista al techo de los modelos validos
+            self.vj_kpi["piso"].text = _fmt(k["piso"], "${:,.2f}")
+            self.vj_techo.text = _fmt(k["techo"], "${:,.2f}")
+            up_p = k["upside_piso_pct"]
+            self.vj_kpi_sub["piso"].text = ("" if k["piso"] is None else
+                                            "Piso fundamental (Pesimista" + (f", {up_p:+.0f} % vs precio" if up_p is not None else "")
+                                            + "; estrés duro) → techo: máximo de "
+                                            + f"{k['n_rango']} modelo{'s' if k['n_rango'] != 1 else ''} válido{'s' if k['n_rango'] != 1 else ''}")
+            self.vj_pesos.text = texto_pesos_familias(med)
+            self._vj_pintar_pistas(esc, px)
+            self._vj_pintar_avisos_datos()
             for m in esc["modelos"]:
                 fila = self.vj_rows[m["id"]]
                 activo = bool(self.vj_activos.get(m["id"], True))
@@ -2928,6 +3440,52 @@ class Vista:
             self._vj_silencio = False
         self._vj_pedir_serie()
 
+    def _vj_n_activos(self, esc: dict | None) -> int:
+        """Modelos aplicables que el usuario tiene activados (lo que dice «N modelos activos»)."""
+        return sum(1 for m in (esc or {}).get("modelos") or [] if m.get("aplicable") and self.vj_activos.get(m["id"], True))
+
+    def _vj_pintar_pistas(self, esc: dict | None, px: float | None) -> None:
+        """Las 3 pistas de rango (``datos_pistas`` + ``html_pista``): misma escala, cifras escalonadas, estado neutro."""
+        res = CACHE.get(self.ticker or "") or {}
+        datos = datos_pistas(esc, px, self.vj_dict if esc else None, res.get("df") if esc else None, res,
+                             self._vj_n_activos(esc) if esc else None)
+        self.vj_pistas = datos
+        for p in datos["pistas"]:
+            self.vj_pista_html[p["id"]].content = html_pista(p, datos["precio_pct"])
+            self.vj_pista_sub[p["id"]].text = p["subtitulo"] if esc else "—"
+        lo_hi = datos["escala"]
+        self.vj_escala.text = "" if not esc or lo_hi is None else f"escala común ${lo_hi[0]:,.2f} – ${lo_hi[1]:,.2f}"
+
+    def _vj_pintar_avisos_datos(self) -> None:
+        """Avisos compactos del motor sobre los DATOS (moneda/FX y ratio de ADRs, datos descartados...): 2 visibles y el
+        resto en un desplegable. Los avisos de supuestos siguen en «Parámetros de sensibilidad» y «Supuestos»."""
+        self.vj_avisos_datos.clear()
+        d = (self.vj_dict or {}) if self.vj_entradas is not None else {}
+        avisos = [str(a) for a in (d.get("avisos") or []) if a]
+        if d.get("moneda_conflicto") and str(d["moneda_conflicto"]) not in avisos:
+            avisos.insert(0, str(d["moneda_conflicto"]))
+        if d.get("datos_inconsistentes"):
+            avisos.append("Datos descartados por inconsistentes: " + ", ".join(map(str, d["datos_inconsistentes"])))
+        if not avisos:
+            return
+        with self.vj_avisos_datos:
+            for a in avisos[:2]:
+                self.ui.label("Aviso: " + a).classes("text-caption txt-aviso").props("data-vj=aviso-dato")
+            if len(avisos) > 2:
+                with self.ui.expansion(f"{len(avisos) - 2} aviso(s) más").props("dense dense-toggle header-class='text-caption txt-aviso' data-exp=vj-avisos-mas") \
+                        .classes("w-full"):
+                    for a in avisos[2:]:
+                        self.ui.label("Aviso: " + a).classes("text-caption txt-aviso").props("data-vj=aviso-dato")
+
+    def _vj_ver_modelos(self) -> None:
+        """Clic en «N modelos activos»: despliega el detalle de modelos (casillas, estado, topes) y lo lleva a la vista."""
+        self.vj_exp_modelos.set_value(True)
+        try:
+            self.ui.run_javascript(f"document.getElementById('{self.vj_exp_modelos.html_id}')"
+                                   "?.scrollIntoView({behavior: 'smooth', block: 'start'})")
+        except Exception:  # noqa: BLE001  (sin cliente conectado, p. ej. pruebas unitarias)
+            pass
+
     def _vj_pintar_explicacion(self, esc: dict) -> None:
         """Acordeon «Explicación de los modelos y familias»: se redibuja solo si cambia el conjunto de modelos que no aplican."""
         ex = explicacion_modelos(esc["modelos"])
@@ -2949,7 +3507,8 @@ class Vista:
                     self.ui.label(f"• {n['nombre']}: {n['motivo']}").classes("text-caption txt-aviso")
 
     def _vj_pintar_complementarias(self, agg: dict, px: float | None) -> None:
-        """Una linea compacta bajo las tarjetas: mediana, submedias por familia y promedio simple del Escenario Medio."""
+        """Lineas compactas bajo las pistas: cifras INFORMATIVAS del Escenario Medio (mediana, submedias por familia, promedio
+        igualado 1/3 por familia y promedio simple). El consolidado es el ponderado por familias (pesos bajo los KPIs)."""
         self.vj_comp.clear()
         c = agg.get("complementarias")
         if c is None:
@@ -2957,13 +3516,16 @@ class Vista:
         pct = lambda v: "" if v is None else f" ({v:+.0f} %)"  # noqa: E731
         partes = [f"Mediana ${c['mediana']:,.2f}{pct(c['upside_mediana'])}"]
         partes += [f"{g} ${v:,.2f} (n={c['n_por_grupo'][g]})" for g, v in c["submedias"].items()]
+        if c.get("promedio_familias") is not None:
+            partes.append(f"Promedio igualado (1/3 por familia, informativo) ${c['promedio_familias']:,.2f}"
+                          f"{pct(c.get('upside_promedio_familias'))}")
         partes.append(f"Promedio simple ${c['promedio_simple']:,.2f}{pct(c['upside_promedio_simple'])}")
         fam = ", ".join(agg.get("familias_usadas") or []) or "n/d"
         with self.vj_comp:
-            self.ui.label("Complementarias del Escenario Medio (el consolidado iguala el peso de las familias, 1/3 cada una, "
-                          "tras filtrar outliers con IQR): " + " | ".join(partes)).classes("text-caption") \
+            self.ui.label("Complementarias del Escenario Medio (informativas: el valor justo pondera cada familia según sus "
+                          "modelos y ya no iguala el peso de las familias): " + " | ".join(partes)).classes("text-caption") \
                 .props("data-vj=comp-cifras")
-            self.ui.label(f"Los modelos no son independientes: los 6 DCF comparten WACC, g y crecimiento, y los de Valor "
+            self.ui.label(f"Los modelos no son independientes: los DCF comparten WACC, g y crecimiento, y los de Valor "
                           f"comparten EPS y valor contable. Familias usadas: {fam}.").classes("text-caption txt-muted")
 
     def _vj_lineas_dcf_inverso(self) -> list[str]:
