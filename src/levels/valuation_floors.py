@@ -227,6 +227,10 @@ def pe_historico(ticker_symbol, ticker_obj, df, facts=None) -> dict | None:
 
 
 # --- EV/FCF historico ----------------------------------------------------------------------------
+class _SinDato(Exception):
+    """Insumo XBRL ausente (p. ej. emisor 20-F/IFRS sin acciones diluidas trimestrales): se omite sin aviso."""
+
+
 def ev_fcf_historico(ticker_symbol, ticker_obj, df, facts=None) -> dict | None:
     """EV/FCF diario = (Close*acciones_diluidas + deuda - caja) / FCF_TTM, con FCF = OCF - CapEx (XBRL).
 
@@ -243,8 +247,15 @@ def ev_fcf_historico(ticker_symbol, ticker_obj, df, facts=None) -> dict | None:
         fcf_q = (ocf - capex.reindex(ocf.index).fillna(0.0)).dropna()
         _, sh = _primer_concepto(facts, ["us-gaap:WeightedAverageNumberOfDilutedSharesOutstanding"],
                                  "duration", splits=splits, ajusta_split=False)
+        # Causa raiz del "__rmul__ ... DatetimeArray": sin acciones trimestrales ``sh`` queda vacio y
+        # ``Series.apply`` sobre un Series vacio de fechas devuelve dtype datetime64 -> ``float * datetime64``.
+        if sh.empty or "dur" not in sh.columns:
+            raise _SinDato("sin acciones diluidas XBRL")
         sh = sh[sh["dur"] <= 110]
-        fac = sh["ref_filing"].apply(lambda t: _factor_split(splits, t + pd.Timedelta(days=REZAGO_PUBLICACION_DIAS)))
+        if sh.empty:
+            raise _SinDato("sin acciones diluidas trimestrales (solo anuales/YTD)")
+        fac = pd.Series([_factor_split(splits, t + pd.Timedelta(days=REZAGO_PUBLICACION_DIAS))
+                         for t in sh["ref_filing"]], index=sh.index, dtype=float)
         sh_q = _a_serie(sh.assign(numeric_value=sh["numeric_value"] * fac))
         cajas = []
         for c in ("us-gaap:CashAndCashEquivalentsAtCarryingValue", "us-gaap:MarketableSecuritiesCurrent",
@@ -257,6 +268,8 @@ def ev_fcf_historico(ticker_symbol, ticker_obj, df, facts=None) -> dict | None:
             return None
         caja = pd.concat(cajas, axis=1).ffill().sum(axis=1)
         deuda = _a_serie(deuda_df) if not deuda_df.empty else pd.Series(0.0, index=caja.index)
+    except _SinDato:
+        return None
     except Exception as e:  # noqa: BLE001
         warnings.warn(f"EV/FCF no disponible: {e}")
         return None
@@ -278,6 +291,59 @@ def ev_fcf_historico(ticker_symbol, ticker_obj, df, facts=None) -> dict | None:
             "nota": "caja = efectivo + valores negociables corrientes; deuda = LongTermDebt (sin leases)"}
 
 
+# --- EV/FCF actual (fallback sin historico directo) ------------------------------------------------
+def ev_fcf_actual(ticker_symbol, info=None, df=None) -> dict | None:
+    """EV/FCF ACTUAL = (Market Cap + Deuda total - Caja) / FCF, con datos de yfinance ``info``.
+
+    Es un multiplo puntual (no hay distribucion historica, por eso no genera piso de precio). Market cap en moneda de
+    COTIZACION (``currency``); deuda, caja y FCF en moneda de REPORTE (``financialCurrency``) y se convierten con el
+    par yfinance ``f"{rep}{cot}=X"`` (``fair_value.obtener_fx``) cuando difieren. Sin avisos: devuelve
+    ``None`` si faltan datos y ``{"ev_fcf": None, "nota": ...}`` en financieras o con FCF <= 0."""
+    info = info or {}
+    try:
+        from src.levels.fair_value import es_financiera
+        if es_financiera(info.get("sector"), info.get("industry"), ticker_symbol):
+            return {"ev_fcf": None, "nota": "EV/FCF no aplica a bancos/aseguradoras (deuda y caja operativas)"}
+    except ImportError:  # pragma: no cover
+        pass
+
+    def num(k):
+        v = info.get(k)
+        try:
+            v = float(v)
+        except (TypeError, ValueError):
+            return None
+        return v if np.isfinite(v) else None
+
+    fcf, deuda, caja = num("freeCashflow"), num("totalDebt"), num("totalCash")
+    mc = num("marketCap")
+    if mc is None and df is not None and len(df) and num("sharesOutstanding"):
+        mc = float(df["Close"].iloc[-1]) * num("sharesOutstanding")
+    if not mc or mc <= 0 or fcf is None or deuda is None or caja is None:
+        return None
+    if fcf <= 0:
+        return {"ev_fcf": None, "nota": "FCF <= 0: EV/FCF no significativo", "fcf": fcf}
+    cot, rep_ = info.get("currency"), info.get("financialCurrency")
+    fx = 1.0
+    if cot and rep_ and cot != rep_:
+        if cot in ("GBp", "GBX", "ILA", "ZAc"):  # subunidades: market cap/precio mezclan unidades
+            return None
+        try:
+            from src.levels.fair_value import obtener_fx
+            fx = obtener_fx(rep_, cot)
+        except Exception:  # noqa: BLE001
+            fx = None
+        if not fx:
+            return None
+    ev = mc + (deuda - caja) * fx
+    if ev <= 0:
+        return None
+    return {"fuente": "FALLBACK yfinance info", "market_cap": mc, "deuda": deuda * fx, "caja": caja * fx,
+            "fcf": fcf * fx, "ev": ev, "ev_fcf": ev / (fcf * fx), "moneda_cotizacion": cot,
+            "moneda_reporte": rep_, "fx": fx,
+            "nota": "multiplo actual puntual; sin distribucion historica no genera piso de precio"}
+
+
 # --- DCF conservador ------------------------------------------------------------------------------
 def dcf_conservador(ticker_symbol, ticker_obj, info=None, facts=None) -> dict | None:
     """DCF de 5 anios (Graham/Damodaran).
@@ -289,13 +355,18 @@ def dcf_conservador(ticker_symbol, ticker_obj, info=None, facts=None) -> dict | 
     info = info or {}
     fcf0 = cagr = sh = caja = deuda = None
     fuente = "SEC EDGAR XBRL"
+    nota_sin_edgar = None
     try:
         facts = facts if facts is not None else _facts(ticker_symbol)
         ocf = _flujo_trimestral(facts, "us-gaap:NetCashProvidedByUsedInOperatingActivities")
         capex = _flujo_trimestral(facts, "us-gaap:PaymentsToAcquirePropertyPlantAndEquipment")
         fcf_q = (ocf - capex.reindex(ocf.index).fillna(0.0)).dropna()
+        if len(fcf_q) < 4:  # emisores 20-F / solo anuales: caso esperado, pasa al fallback sin aviso
+            raise _SinDato("sin FCF trimestral XBRL")
         fcf0 = float(fcf_q.tail(4).sum())
         anual = fcf_q.rolling(4).sum().dropna()
+        if anual.empty:
+            raise _SinDato("sin FCF TTM")
         anual = anual[anual.index >= anual.index[-1] - pd.DateOffset(years=4)].iloc[::-4][::-1]  # anios disjuntos
         if len(anual) >= 2 and anual.iloc[0] > 0 and anual.iloc[-1] > 0:
             cagr = (anual.iloc[-1] / anual.iloc[0]) ** (1.0 / (len(anual) - 1)) - 1.0
@@ -307,6 +378,8 @@ def dcf_conservador(ticker_symbol, ticker_obj, info=None, facts=None) -> dict | 
         deuda = float(dd["numeric_value"].iloc[-1]) if not dd.empty else 0.0
         sh_s = _serie_concepto(facts, "dei:EntityCommonStockSharesOutstanding", "instant")
         sh = float(sh_s["numeric_value"].iloc[-1]) if not sh_s.empty else None
+    except _SinDato as e:
+        nota_sin_edgar = f"{e}: se usa yfinance info"
     except Exception as e:  # noqa: BLE001
         warnings.warn(f"EDGAR DCF fallo ({e}); fallback yfinance")
     if not fcf0 or fcf0 <= 0 or not sh:
@@ -332,7 +405,8 @@ def dcf_conservador(ticker_symbol, ticker_obj, info=None, facts=None) -> dict | 
             "g_terminal": CRECIMIENTO_TERMINAL, "tasa": TASA_DESCUENTO, "caja": caja, "deuda": deuda,
             "acciones": sh, "vp_flujos": float(vp), "vp_terminal": float(vp_vt),
             "valor_intrinseco": float(valor),
-            "precios_mos": {f"MoS{int(m * 100)}": float(valor * (1 - m)) for m in MARGENES_SEGURIDAD}}
+            "precios_mos": {f"MoS{int(m * 100)}": float(valor * (1 - m)) for m in MARGENES_SEGURIDAD},
+            **({"nota": nota_sin_edgar} if nota_sin_edgar and fuente != "SEC EDGAR XBRL" else {})}
 
 
 # --- Regresion logaritmica ------------------------------------------------------------------------
@@ -362,6 +436,12 @@ def calcular_pisos_valoracion(ticker_symbol, ticker_obj, df, info=None) -> dict:
         facts = None
     pe = pe_historico(ticker_symbol, ticker_obj, df, facts)
     evf = ev_fcf_historico(ticker_symbol, ticker_obj, df, facts) if facts is not None else None
+    ev_act = None
+    if evf is None:
+        try:
+            ev_act = ev_fcf_actual(ticker_symbol, info, df)
+        except Exception:  # noqa: BLE001  (fallback opcional: nunca rompe ni avisa)
+            ev_act = None
     dcf = dcf_conservador(ticker_symbol, ticker_obj, info, facts)
     lg = bandas_log_regresion(df)
 
@@ -384,4 +464,4 @@ def calcular_pisos_valoracion(ticker_symbol, ticker_obj, df, info=None) -> dict:
             add(f"DCF_{k}", f"DCF 5a r=10% con margen de seguridad {k[3:]}%", v, fuente=dcf["fuente"])
     for k, v in lg["bandas"].items():
         add(f"LOG_{k}", f"Regresion logaritmica {k}", v)
-    return {"pe": pe, "ev_fcf": evf, "dcf": dcf, "log_regresion": lg, "anclas": anclas}
+    return {"pe": pe, "ev_fcf": evf, "ev_fcf_actual": ev_act, "dcf": dcf, "log_regresion": lg, "anclas": anclas}
