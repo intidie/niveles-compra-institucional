@@ -130,6 +130,9 @@ VJ_ACTIVO, VJ_INACTIVO = "#58a6ff", "#6e7b8f"   # barras de modelos usados / des
 VJ_PESIMISTA = "#f0883e"                # Escenario Pesimista: barras y linea del piso fundamental
 VJ_CIAN, VJ_MAGENTA = "#22d3ee", "#e879f9"   # bandas del grafico historico: +10/20/30 % (cian) y -10/-20/-30 % (magenta)
 LINEA_PRECIO_TENUE = "rgba(240,246,252,0.38)"   # marca vertical del precio que atraviesa las 3 pistas de rango
+# Regimen de Weinstein: fondo del chip por etapa (texto blanco >= 4.5:1; la 3 ambar lleva TXT_SOBRE_AVISO) y SMA30
+ETAPA_1_BG, ETAPA_2_BG, ETAPA_3_BG, ETAPA_4_BG = "#3d5a80", "#1a7f37", "#f2c037", "#b42318"
+COLOR_SMA30 = "#2dd4bf"                 # SMA de 30 semanas en el grafico (turquesa: distinta de valoracion, 13F y precio)
 # =================================== FIN PALETA ===================================
 
 PALETA: dict[str, str] = {k: v for k, v in dict(globals()).items()
@@ -220,6 +223,15 @@ html,body,body.body--dark,.q-layout,.q-page-container,.q-page{background:$BG_PAG
 .vj-pista-link{font-size:12px;color:$ACENTO_TXT;cursor:pointer;text-decoration:underline dotted}
 .vj-pista-link:hover,.vj-pista-link:focus{color:$TXT}
 .vj-desglose{display:flex;gap:16px;align-items:flex-start;width:100%}
+.etapa-chip{display:inline-block;padding:2px 12px;border-radius:12px;font-weight:700;font-size:1rem;white-space:nowrap}
+.etapa-chip.etapa-mini{font-size:.8rem;padding:0 8px}
+.etapa-1{background:$ETAPA_1_BG;color:$BLANCO}
+.etapa-2{background:$ETAPA_2_BG;color:$BLANCO}
+.etapa-3{background:$ETAPA_3_BG;color:$TXT_SOBRE_AVISO}
+.etapa-4{background:$ETAPA_4_BG;color:$BLANCO}
+.etapa-nd{background:$BG_POPUP;color:$MUTED;border:1px dashed $MUTED}
+.pilar{border:1px solid $BORDE;border-radius:6px;padding:8px 10px;background:$BG_PAGINA;min-width:0}
+.nota-validacion{border-left:4px solid $AVISO_TXT;background:$BG_PAGINA;padding:6px 10px;border-radius:0 4px 4px 0}
 .vj-chip{display:inline-block;padding:1px 10px;border-radius:10px;font-size:12px;font-weight:600;color:$ACENTO_TXT;
   border:1px solid $ACENTO_TXT;background:$BG_PAGINA;cursor:help}
 @container (max-width: 980px){.vj-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
@@ -265,6 +277,9 @@ AYUDAS: dict[str, str] = {
            "cobertura de la Confiabilidad baja. Requiere Recalcular.",
     "valor_justo": "Dibuja en el gráfico de Análisis una línea con el valor justo consolidado de los modelos activos "
                    "(pestaña Valor Justo). Activado por defecto. Es una estimación con supuestos, no un precio objetivo.",
+    "regimen": "Dibuja en el gráfico la media de 30 semanas y un fondo tenue por etapa de Weinstein (1 base, 2 avance, "
+               "3 techo, 4 declive). Es contexto descriptivo: la validación fuera de muestra no mostró que filtrar por etapa "
+               "mejore las entradas.",
     "recalcular": "Descarga y calcula todo de nuevo para el ticker. Solo hace falta con un ticker nuevo o al cambiar "
                   "Backtest/SEC; capital y familias se actualizan solos.",
 }
@@ -448,6 +463,168 @@ def resumen_tarjetas(res: dict, zonas: list[dict]) -> dict[str, Any]:
             "n_zonas": len(zonas)}
 
 
+# --- Regimen de Weinstein + RS de Mansfield: CONTEXTO DESCRIPTIVO (no una senal; ver la validacion del JSON) ----------
+RUTA_RESULTADOS_REGIMEN = userdata.recurso("src", "validation", "resultados_regimen.json")
+ETAPA_CORTA = {1: "Base", 2: "Avance", 3: "Techo", 4: "Declive"}
+HIPOTESIS_REGIMEN = {   # enunciado corto (el pre-registro completo esta en docs/METODOLOGIA.md seccion 9.1)
+    "H1a": "Ordenes en fechas que Weinstein permite rinden más y caen menos que las de etapa 4",
+    "H1b": "Ordenes en fechas que Weinstein permite rinden más y caen menos que sin filtro",
+    "H1": "H1a y H1b a la vez",
+    "H2": "Evitar solo la etapa 4 reduce la caída posterior sin destruir el fill rate",
+    "H3": "Con Weinstein, comprar bajo el valor justo Medio rinde más que por encima",
+    "H4a": "Comprar al cierre rinde más en fechas que Weinstein permite que en todas",
+    "H4b": "En esas fechas, la orden límite en la zona supera a comprar al cierre (intención de operar)"}
+_CACHE_VALIDACION: dict[str, tuple[float, dict | None]] = {}
+
+
+def cargar_validacion_regimen(ruta: str | None = None) -> dict | None:
+    """``resultados_regimen.json`` (validacion pre-registrada del regimen) o None si falta o es ilegible. Cacheado por mtime."""
+    ruta = ruta or RUTA_RESULTADOS_REGIMEN
+    try:
+        mt = os.path.getmtime(ruta)
+    except OSError:
+        return None
+    previo = _CACHE_VALIDACION.get(ruta)
+    if previo and previo[0] == mt:
+        return previo[1]
+    try:
+        with open(ruta, encoding="utf-8") as f:
+            d = json.load(f)
+    except (OSError, ValueError):
+        d = None
+    _CACHE_VALIDACION[ruta] = (mt, d)
+    return d
+
+
+def _periodo_oos(v: dict) -> str:
+    ini = str((v.get("parametros") or {}).get("corte_is") or "")[:4]
+    fin = str(((v.get("cobertura") or {}).get("fechas") or [None, None])[-1] or "")[:4]
+    ini = str(int(ini) + 1) if ini.isdigit() else "?"
+    return f"{ini}–{fin or '?'}"
+
+
+def veredictos_regimen(v: dict | None) -> dict[str, str]:
+    """Veredicto TAL CUAL del JSON por hipotesis con particiones (H1a, H1b, H1, H2, H3, H4a, H4b)."""
+    return {h: str(x.get("veredicto")) for h, x in ((v or {}).get("veredictos") or {}).items()
+            if isinstance(x, dict) and "OOS" in x}
+
+
+def contrastes_h4b(v: dict | None) -> list[tuple[int, float]]:
+    """[(horizonte, ITT - comprar al cierre)] de los contrastes H4b fuera de muestra (diferencia de medias)."""
+    out = []
+    for c in (((v or {}).get("contrastes") or {}).get("OOS") or {}).get("contrastes") or []:
+        if c.get("hipotesis") == "H4b" and _num(c.get("dif")) is not None:
+            h = re.findall(r"\d+", str(c.get("variable") or c.get("id")))
+            if h:
+                out.append((int(h[-1]), float(c["dif"])))
+    return sorted(out)
+
+
+def nota_validacion_regimen(v: dict | None = None) -> dict:
+    """Nota SIEMPRE visible bajo el bloque confluente, leida del JSON: ``texto`` (veredictos) y ``h4b`` (orden limite vs
+    comprar al cierre por intencion de operar). Sin JSON: un texto que lo dice."""
+    v = cargar_validacion_regimen() if v is None else v
+    if not v:
+        return {"texto": "Validación del régimen no disponible (falta src/validation/resultados_regimen.json): trátalo "
+                         "como contexto descriptivo.", "h4b": "", "veredictos": {}}
+    ver = veredictos_regimen(v)
+    periodo = _periodo_oos(v)
+    soportadas = [h for h, x in ver.items() if x.startswith("soportada")]
+    if ver and not soportadas:
+        texto = (f"Validación fuera de muestra {periodo}: el filtro de régimen no mejoró los resultados de forma "
+                 f"significativa ({len(ver)} de {len(ver)} hipótesis «{next(iter(ver.values()))}»"
+                 if len(set(ver.values())) == 1 else
+                 f"Validación fuera de muestra {periodo}: el filtro de régimen no mejoró los resultados de forma "
+                 f"significativa (" + ", ".join(f"{h}: {x}" for h, x in ver.items()))
+        texto += "; ver Modelo › Régimen). Úsalo como contexto descriptivo, no como señal."
+    else:
+        texto = (f"Validación fuera de muestra {periodo}: " + "; ".join(f"{h}: {x}" for h, x in ver.items())
+                 + " (ver Modelo › Régimen).")
+    h4 = contrastes_h4b(v)
+    h4b = ""
+    if h4:
+        cifras = ", ".join(f"{d * 100:+.1f} % a {h} ruedas".replace(".", ",") for h, d in h4)
+        if all(d < 0 for _h, d in h4):
+            h4b = ("Por intención de operar, la orden límite en la zona rindió MENOS que comprar al cierre el mismo día "
+                   f"({cifras}; fuera de muestra, en fechas que Weinstein permitía).")
+        else:
+            h4b = f"Orden límite en la zona frente a comprar al cierre, por intención de operar: {cifras} (fuera de muestra)."
+    return {"texto": texto, "h4b": h4b, "veredictos": ver}
+
+
+def resumen_regimen(reg: dict | None) -> dict:
+    """Datos del chip de regimen: ``clase`` (etapa-1..4 / etapa-nd), ``texto`` ("Etapa 2 · Avance"), ``lineas``
+    (RS, pendiente y distancia a la SMA30, semanas, confianza heuristica), ``transicion`` y ``tooltip`` (descripcion del
+    motor). Sin regimen: ``disponible`` False."""
+    if not reg:
+        return {"disponible": False, "clase": "etapa-nd", "texto": "Régimen n/d", "lineas": [], "transicion": None,
+                "tooltip": "No se pudo calcular el régimen (benchmark o datos).", "etapa": None, "rs": None}
+    e = reg.get("etapa")
+    rs = _num(reg.get("rs_mansfield"))
+    if e is None:
+        return {"disponible": True, "clase": "etapa-nd", "texto": "Sin etapa", "etapa": None, "rs": rs,
+                "lineas": [reg.get("motivo") or "historia insuficiente"], "transicion": None,
+                "tooltip": reg.get("descripcion") or ""}
+    pend, dist = _num(reg.get("pendiente_sma30w")), _num(reg.get("dist_sma30w_pct"))
+    sem, conf = reg.get("semanas_en_etapa"), _num(reg.get("confianza"))
+    fmt = lambda x: "n/d" if x is None else f"{x:+.1f}".replace(".", ",")  # noqa: E731
+    from src.levels import regimen as rg
+    lineas = [f"RS Mansfield {fmt(rs)}",
+              f"SMA30 {fmt(pend)} % en {rg.K_PENDIENTE} sem · precio {fmt(dist)} % vs SMA30",
+              f"{sem if sem is not None else 'n/d'} semana{'s' if sem != 1 else ''} en la etapa · confianza "
+              f"{'n/d' if conf is None else _es(conf, 2)} (heurística, no una probabilidad)"]
+    cand = reg.get("etapa_candidata")
+    trans = (f"Transición pendiente: las condiciones apuntan a Etapa {cand} · {ETAPA_CORTA.get(cand, '')} (sin confirmar)"
+             if cand is not None and cand != e else None)
+    return {"disponible": True, "clase": f"etapa-{e}", "texto": f"Etapa {e} · {ETAPA_CORTA.get(e, '')}", "etapa": e,
+            "rs": rs, "lineas": lineas, "transicion": trans, "tooltip": reg.get("descripcion") or ""}
+
+
+def zona_mas_cercana_bajo_precio(zonas: list[dict] | None, precio: float | None) -> dict | None:
+    """Zona con el r_sup mas alto por debajo del precio (la mas cercana), o None."""
+    px = _num(precio)
+    if px is None:
+        return None
+    bajo = [z for z in zonas or [] if _num(z.get("r_sup")) is not None and float(z["r_sup"]) < px]
+    return max(bajo, key=lambda z: float(z["r_sup"])) if bajo else None
+
+
+def pilares_confluentes(res: dict | None, zonas: list[dict] | None, vj_agg: dict | None = None) -> dict:
+    """Los tres pilares del modelo confluente, DESCRIPTIVOS: ``regimen`` (etapa y RS), ``nivel`` (zona mas cercana bajo el
+    precio, distancia a r_sup y familias) y ``valoracion`` (precio frente al valor justo Medio, o None si no se calculo),
+    mas una ``lectura`` en una linea. Nada de esto es una recomendacion de compra."""
+    res = res or {}
+    px = _num(res.get("precio_actual"))
+    rr = resumen_regimen(res.get("regimen"))
+    z = zona_mas_cercana_bajo_precio(zonas, px)
+    nivel = None
+    if z:
+        d = dist_a_r_sup_pct(float(z["r_sup"]), px)
+        nivel = {"nivel": int(z.get("nivel", 1)), "r_inf": float(z["r_inf"]), "r_sup": float(z["r_sup"]), "dist_pct": d,
+                 "n_familias": z.get("n_familias"),
+                 "texto": f"N{int(z.get('nivel', 1))} ${float(z['r_inf']):,.2f}-${float(z['r_sup']):,.2f} · "
+                          f"{'n/d' if d is None else f'{d:+.1f} %'.replace('.', ',')} a r_sup · "
+                          f"{z.get('n_familias', 'n/d')} familia{'s' if z.get('n_familias') != 1 else ''}"}
+    val = None
+    fair = _num((vj_agg or {}).get("fair_value"))
+    if fair and px:
+        prem = (px / fair - 1.0) * 100.0
+        val = {"fair": fair, "upside_pct": (fair - px) / px * 100.0, "premium_pct": prem,
+               "texto": f"precio {abs(prem):.0f} % {'bajo' if prem < 0 else 'sobre'} el valor justo Medio ${fair:,.2f}"}
+    partes = []
+    if rr["etapa"] is not None:
+        partes.append(f"Etapa {rr['etapa']} ({ETAPA_CORTA[rr['etapa']].lower()})")
+    elif rr["disponible"]:
+        partes.append("régimen sin etapa")
+    if nivel:
+        d = nivel["dist_pct"]
+        partes.append(f"zona N{nivel['nivel']} a {'n/d' if d is None else f'{d:+.1f} %'.replace('.', ',')}")
+    else:
+        partes.append("sin zona bajo el precio")
+    partes.append(val["texto"].replace(f" ${fair:,.2f}", "") if val else "valor justo sin calcular")
+    return {"regimen": rr, "nivel": nivel, "valoracion": val, "lectura": " · ".join(partes)}
+
+
 def filas_ranking(resultados: list[dict]) -> tuple[list[dict], list[str]]:
     """(filas ordenadas por ``main.ordenar_ranking``, tickers sin datos). Una fila por activo con precio."""
     validos = [r for r in resultados if r.get("precio_actual") is not None]
@@ -466,7 +643,10 @@ def filas_ranking(resultados: list[dict]) -> tuple[list[dict], list[str]]:
             "dist_pct": distancia_zona(z, r.get("precio_actual")) if z else None,
             "upside": _num((r.get("valor_justo") or {}).get("upside_pct")),
             "upside_nota": nota_soporte((r.get("valor_justo") or {}).get("incertidumbre"),
-                                        (r.get("valor_justo") or {}).get("n_usados")) if r.get("valor_justo") else None})
+                                        (r.get("valor_justo") or {}).get("n_usados")) if r.get("valor_justo") else None,
+            "etapa": (r.get("regimen") or {}).get("etapa"),
+            "etapa_txt": resumen_regimen(r.get("regimen"))["texto"] if r.get("regimen") else "n/d",
+            "rs": _num((r.get("regimen") or {}).get("rs_mansfield"))})
     return filas, fallidos
 
 
@@ -513,7 +693,8 @@ def tema_grafico() -> dict[str, Any]:
             "muted": p["MUTED"], "blanco": p["BLANCO"], "vela_alza": p["VELA_ALZA"], "vela_baja": p["VELA_BAJA"],
             "color_13f": p["COLOR_13F"], "color_form4": p["COLOR_FORM4"], "color_valoracion": p["COLOR_VALORACION"],
             "color_precio": p["COLOR_PRECIO"], "color_hvn": p["COLOR_HVN"], "color_barra_vp": p["COLOR_BARRA_VP"],
-            "color_fair_value": p["COLOR_FAIR_VALUE"], "acento_txt": p["ACENTO_TXT"],
+            "color_fair_value": p["COLOR_FAIR_VALUE"], "acento_txt": p["ACENTO_TXT"], "color_sma30": p["COLOR_SMA30"],
+            "etapas": {str(k): p[f"ETAPA_{k}_BG"] for k in (1, 2, 3, 4)},
             "niveles": {str(k): v for k, v in COLORES_NIVEL.items()}}
 
 
@@ -626,7 +807,8 @@ def marcadores_13f_json(r13f: pd.DataFrame | None, d: pd.DataFrame, barras: list
 
 
 def datos_grafico(df: pd.DataFrame | None, ticker: str = "-", form4: pd.DataFrame | None = None,
-                  r13f: pd.DataFrame | None = None, anios_velas: int | None = None, nube: bool | None = None) -> dict:
+                  r13f: pd.DataFrame | None = None, anios_velas: int | None = None, nube: bool | None = None,
+                  regimen_semanal: list[dict] | None = None) -> dict:
     """Parte PESADA del grafico (se reenvia solo al cambiar de ticker/datos): velas, SMA 200, Volume Profile y marcadores.
 
     ``anios_velas`` es el unico parametro de cuanto historial se dibuja (None = 10 en local, 3 en la nube); el Volume
@@ -647,6 +829,7 @@ def datos_grafico(df: pd.DataFrame | None, ticker: str = "-", form4: pd.DataFram
     return {"ticker": ticker, "anios": anios, **velas, "tiene_sma": sma is not None, "sma": sma,
             "vp": perfil_json(completo, BINS_PERFIL_NUBE if nube else BINS_PERFIL_LOCAL),
             "form4": marcadores_form4_json(form4, d, barras), "q13": marcadores_13f_json(r13f, d, barras),
+            "regimen": regimen_json(regimen_semanal, d),
             "rango": [round(float(d["Low"].min()), 4), round(float(d["High"].max()), 4)]}
 
 
@@ -720,14 +903,14 @@ def linea_valor_justo(vj: dict | None, precio: float) -> dict | None:
 
 def overlays_grafico(datos: dict | None, ticker: str, zonas: list[dict] | None, precio_actual: float | None,
                      anclas_val: list[dict] | None = None, nivel_seleccionado: int | None = None,
-                     subtitulo: str | None = None, valor_justo: dict | None = None) -> dict:
+                     subtitulo: str | None = None, valor_justo: dict | None = None, regimen: bool = True) -> dict:
     """Parte LIGERA del grafico (cambia con toggles, seleccion de fila, capital y valor justo): bandas, anclas, precio,
     linea de valor justo medio y titulo. ``extras`` = precios que la escala debe poder incluir (zonas, valor justo, precio,
     anclas). Con ``datos`` vacio/None devuelve solo el titulo."""
     base = f"{ticker} - Mapa de niveles institucionales" if ticker and ticker != "-" else "Mapa de niveles institucionales"
     titulo = base + (f"  |  {subtitulo}" if subtitulo else "")
     if not datos or datos.get("vacio") or not datos.get("rango"):
-        return {"titulo": titulo, "zonas": [], "anclas": [], "precio": None, "vj": None, "extras": []}
+        return {"titulo": titulo, "zonas": [], "anclas": [], "precio": None, "vj": None, "extras": [], "regimen": False}
     px = _num(precio_actual)
     if px is None:
         px = float(datos["c"][-1])
@@ -737,7 +920,42 @@ def overlays_grafico(datos: dict | None, ticker: str, zonas: list[dict] | None, 
     extras = [v for b in bandas for v in (b["lo"], b["hi"])] + [px] + [a["precio"] for a in anclas]
     if vj and not vj["fuera_de_rango"]:
         extras.append(vj["precio"])
-    return {"titulo": titulo, "zonas": bandas, "anclas": anclas, "precio": round(px, 4), "vj": vj, "extras": extras}
+    return {"titulo": titulo, "zonas": bandas, "anclas": anclas, "precio": round(px, 4), "vj": vj, "extras": extras,
+            "regimen": bool(regimen and datos.get("regimen"))}
+
+
+def regimen_json(serie_semanal: list[dict] | None, d: pd.DataFrame) -> dict | None:
+    """Regimen llevado a la escala DIARIA de las velas ``d``, de forma CAUSAL: el valor de cada semana (cerrada el viernes)
+    rige desde el lunes siguiente. ``sma`` = SMA de 30 semanas alineada con las velas (None antes de la primera semana con
+    media); ``bandas`` = tramos consecutivos de la misma etapa ``{t0, t1, e}`` en segundos UNIX de las velas."""
+    filas = [f for f in (serie_semanal or []) if f.get("fecha")]
+    if not filas or d is None or not len(d):
+        return None
+    efectivo = pd.to_datetime([f["fecha"] for f in filas]) + pd.Timedelta(days=3)   # viernes -> lunes siguiente
+    orden = np.argsort(efectivo.values, kind="stable")
+    efectivo = efectivo[orden]
+    filas = [filas[i] for i in orden]
+    fechas = _naive_idx(d.index).normalize()
+    pos = np.searchsorted(efectivo.values, fechas.values, side="right") - 1       # ultima semana vigente en cada vela
+    t = _segundos(d.index)
+    sma, etapa = [], []
+    for k in pos:
+        f = filas[k] if k >= 0 else None
+        sma.append(_r(f.get("sma30w"), 2) if f else None)
+        etapa.append(f.get("etapa") if f else None)
+    bandas: list[dict] = []
+    for i, e in enumerate(etapa):
+        if e is None:
+            continue
+        if bandas and bandas[-1]["e"] == e and bandas[-1]["_i"] == i - 1:
+            bandas[-1]["t1"], bandas[-1]["_i"] = t[i], i
+        else:
+            bandas.append({"t0": t[i], "t1": t[i], "e": int(e), "_i": i})
+    for b in bandas:
+        b.pop("_i")
+    if not any(v is not None for v in sma) and not bandas:
+        return None
+    return {"sma": sma, "bandas": bandas}
 
 
 def huella_datos(ticker: str | None, df: Any, form4: Any, r13f: Any, anios: int | None) -> tuple:
@@ -1853,7 +2071,7 @@ def cargar_watchlist_usuario(directorio: str | None = None) -> list[str]:
 
 def resumen_liviano(r: dict) -> dict:
     """Resultado sin los objetos pesados (df, form4, r13f): lo unico que necesita el ranking."""
-    return {k: v for k, v in r.items() if k not in ("df", "form4", "r13f")}
+    return {k: v for k, v in r.items() if k not in ("df", "form4", "r13f", "regimen_semanal")}
 
 
 class CacheLRU(OrderedDict):
@@ -2388,8 +2606,120 @@ def _seccion_valor_justo() -> dict:
             "de crecimiento inicial y tasa fijos, ver la sección 3) que el de esta pestaña: conviven con supuestos "
             "distintos y no deben compararse como si fueran el mismo.",
             "**No es una predicción ni un precio objetivo**, y no se auditó con backtesting como los niveles técnicos."]}]
-    return {"id": "valor_justo", "titulo": "10. Valor justo: qué es, cómo se calcula y cómo se complementa",
+    return {"id": "valor_justo", "titulo": "11. Valor justo: qué es, cómo se calcula y cómo se complementa",
             "icono": "balance", "abierta": False, "parrafos": par}
+
+
+def _pct_o_nd(v: Any, dec: int = 1) -> str:
+    x = _num(v)
+    return "n/d" if x is None else _es(x * 100, dec) + " %"
+
+
+def seccion_regimen(v: dict | None = None) -> dict:
+    """Seccion «Modelo confluente filtrado por régimen» de la pestaña Modelo: lenguaje sencillo, constantes leidas de
+    ``regimen.py`` / ``volume_liquidity.py`` y validacion leida TAL CUAL de ``resultados_regimen.json``."""
+    from src.levels import regimen as rg
+    from src.levels import volume_liquidity as vl
+    v = cargar_validacion_regimen() if v is None else v
+    nota = nota_validacion_regimen(v)
+    par: list[Any] = [
+        {"aviso": "Contexto descriptivo, no una señal. " + nota["texto"].replace("; ver Modelo › Régimen", "")},
+        "**Qué es.** Un modelo «confluente» mira tres cosas a la vez: el **régimen** de la acción (en qué fase de su "
+        "tendencia está), el **nivel** (las zonas de compra de las secciones anteriores) y la **valoración** (el valor "
+        "justo Medio). La pestaña Análisis muestra los tres pilares juntos para que los leas de un vistazo; **no los "
+        "combina en ninguna orden ni recomendación**.",
+        "### Las 4 etapas de Weinstein",
+        f"Stan Weinstein (1988) describe el ciclo de una acción con su **media móvil de {rg.N_SMA_SEMANAS} semanas** "
+        f"(SMA30, gráfico semanal). *Analogía:* las estaciones de un cultivo. **Etapa 1, base** (invierno que termina): "
+        f"tras una caída, el precio lateraliza alrededor de una media plana. **Etapa 2, avance** (primavera-verano): la "
+        f"media sube y el precio va por encima. **Etapa 3, techo** (otoño): la subida pierde fuerza y la media se aplana. "
+        f"**Etapa 4, declive** (invierno): la media baja y el precio va por debajo.",
+        {"lista": [
+            f"La pendiente es el cambio % de la SMA30 en {rg.K_PENDIENTE} semanas: «sube» o «baja» desde "
+            f"±{_es(rg.UMBRAL_TENDENCIA_PCT, 2)} % y vuelve a «plana» por debajo de ±{_es(rg.UMBRAL_PLANA_PCT, 2)} % "
+            f"(histéresis, para no saltar de etapa con cada semana).",
+            f"Un retroceso de hasta {_es(rg.TOLERANCIA_RETROCESO_PCT, 1)} % a través de la media no cambia una etapa 2 o 4 "
+            f"si la pendiente sigue; un cambio de etapa necesita {rg.SEMANAS_CONFIRMACION} semanas seguidas de la misma "
+            f"lectura y se fecha en la semana que se confirma (nunca se reescribe el pasado).",
+            "Solo se usan semanas CERRADAS (viernes); en el gráfico diario cada valor semanal rige desde el lunes siguiente.",
+            "La «confianza» del chip es una puntuación heurística de 0 a 1 (holgura de las condiciones y persistencia), "
+            "no una probabilidad."]},
+        "### La fuerza relativa de Mansfield",
+        f"Compara la acción con el S&P 500: RS = precio / índice; Mansfield = (RS / su media de {rg.N_RS_SEMANAS} semanas "
+        f"- 1) x 100. **Positivo** = en el último año la acción lo hace mejor que el mercado; **negativo** = peor. Con "
+        f"menos de {rg.N_SMA_SEMANAS + rg.K_PENDIENTE} semanas (SMA30 y su pendiente) o de {rg.N_RS_SEMANAS} semanas de RS la "
+        f"etapa queda «sin datos» y se explica el motivo (le pasa a acciones recién listadas y puede pasar en la nube, que "
+        f"descarga 3 años).",
+        "### El perfil de volumen (POC, VAH, VAL)",
+        f"Reparte el volumen negociado de los últimos {vl.VP_ANIOS} años por niveles de precio. **POC** (Point of Control) "
+        f"es el precio con más volumen; la **Value Area** es la franja que concentra el {_pct(vl.VALUE_AREA_PCT, 0)} del "
+        f"volumen, entre **VAL** (borde inferior) y **VAH** (borde superior). Son precios donde mucha gente compró o "
+        f"vendió y por eso alimentan las zonas de nivel.",
+        "### Indicadores verificados",
+        "Las medias, el ATR, las bandas de Keltner y Bollinger y el VWAP están escritos en pandas/numpy puro "
+        "(src/levels/indicadores.py) y se comprobaron numéricamente contra **pandas-ta** (fixtures guardadas en "
+        "tests/fixtures). pandas-ta se usa como **referencia** en un entorno aislado, **no como dependencia** de la "
+        "aplicación; las diferencias de convención (semilla de Wilder, desviación muestral) están documentadas en el código."]
+    if v:
+        pr = v.get("parametros") or {}
+        cc = v.get("cross_check_vectorbt") or {}
+        wf = v.get("walk_forward") or []
+        anios_wf = [w.get("anio") for w in wf if w.get("anio") is not None]
+        ll = cc.get("llenados") or {}
+        par += [
+            "### Cómo se validó (pre-registro, IS/OOS, walk-forward y vectorbt)",
+            {"lista": [
+                f"**Pre-registro** ({v.get('version_params', 'n/d')}): hipótesis, métricas y criterio de éxito se fijaron "
+                f"ANTES de calcular nada fuera de muestra (docs/METODOLOGIA.md §9.1). No se optimizó ningún parámetro del "
+                f"régimen.",
+                f"**Muestra:** {len(pr.get('universo') or [])} acciones grandes, una orden cada {pr.get('paso', 'n/d')} "
+                f"ruedas durante {pr.get('anios', 'n/d')} años, con vida de {pr.get('vida_orden', 'n/d')} ruedas; benchmark "
+                f"{(v.get('meta') or {}).get('benchmark', 'n/d')}.",
+                f"**Partición:** dentro de muestra (IS) hasta {pr.get('corte_is', 'n/d')}; fuera de muestra (OOS) "
+                f"{_periodo_oos(v)}. Un efecto que solo aparece en IS no cuenta como logro.",
+                f"**Walk-forward** anual con reglas fijas: {len(anios_wf)} años"
+                + (f" ({min(anios_wf)}-{max(anios_wf)})" if anios_wf else "") + ".",
+                f"**Inferencia:** bootstrap por bloques ticker-año ({pr.get('n_boot', 'n/d')} remuestreos), permutaciones "
+                f"({pr.get('n_perm', 'n/d')}) y corrección de Holm al {_es((pr.get('alfa') or 0) * 100, 0)} %.",
+                f"**Cross-check con vectorbt** ({cc.get('herramienta', 'n/d')}) en {', '.join(cc.get('tickers') or [])}: "
+                f"de {ll.get('n_ordenes', 'n/d')} órdenes, la reimplementación independiente llenó "
+                f"{ll.get('n_llenadas_indep', 'n/d')} y el motor {ll.get('n_llenadas_br', 'n/d')}; "
+                f"{len(cc.get('discrepancias') or [])} discrepancias en los retornos."]},
+            {"tabla": {"columnas": ["Hipótesis", "Qué afirma", "IS cumple", "OOS cumple", "Veredicto"],
+                       "filas": [[h, HIPOTESIS_REGIMEN.get(h, ""),
+                                  "sí" if ((v["veredictos"][h].get("IS") or {}).get("cumple")) else "no",
+                                  "sí" if ((v["veredictos"][h].get("OOS") or {}).get("cumple")) else "no", x]
+                                 for h, x in veredictos_regimen(v).items()]}},
+            "**Métricas fuera de muestra por política** (desde el llenado; «ITT − cierre» = orden límite por intención de "
+            "operar menos comprar al cierre el mismo día, a 60 ruedas):",
+            {"tabla": {"columnas": ["Política", "Órdenes", "Fills", "Fill rate", "Ret. 60 media", "Ret. 252 media",
+                                    "MAE60 media", "ITT − cierre 60"],
+                       "filas": [[nombre, str(m.get("n_ordenes", "n/d")), str(m.get("n_fills", "n/d")),
+                                  _pct_o_nd(m.get("fill_rate")), _pct_o_nd(m.get("ret60_media")),
+                                  _pct_o_nd(m.get("ret252_media")), _pct_o_nd(m.get("mae60_media")),
+                                  _pct_o_nd(m.get("itt_exc60_media"))]
+                                 for nombre, clave in (("Sin filtro", "pol:sin_filtro"),
+                                                       ("Evitar declive (todo salvo etapa 4)", "pol:evitar_declive"),
+                                                       ("Weinstein (etapa 2 o 1 con RS > 0)", "pol:weinstein"),
+                                                       ("Solo etapa 4", "etapa:4"))
+                                 for m in [((v.get("metricas") or {}).get("OOS") or {}).get(clave) or {}]]}},
+        ]
+        if nota["h4b"]:
+            par.append("**El dato que más importa:** " + nota["h4b"])
+        par.append("### Limitaciones (del propio estudio)")
+        par.append({"lista": [str(a) for a in v.get("advertencias") or []]})
+    else:
+        par.append({"aviso": "No se encontró resultados_regimen.json: la validación no se puede mostrar."})
+    par += [
+        "### Cómo usarlo (conclusión honesta)",
+        "El régimen sirve para **describir y gestionar el riesgo**: saber si estás comprando en una caída (etapa 4), en un "
+        "techo o en una tendencia alcista, dimensionar la posición o esperar a tener más información. **No es un filtro de "
+        "rentabilidad demostrado**: en la validación fuera de muestra filtrar por etapa no mejoró los resultados de forma "
+        "significativa, y la orden límite en la zona no superó a comprar al cierre. El campo «entrada_permitida» de cada "
+        "zona en la exportación (Weinstein / evitar declive / sin filtro) solo dice qué haría cada política del estudio, "
+        "no qué debes hacer tú."]
+    return {"id": "regimen", "titulo": "10. Modelo confluente filtrado por régimen (Weinstein + Mansfield)",
+            "icono": "insights", "abierta": False, "parrafos": par}
 
 
 def contenido_modelo() -> list[dict]:
@@ -2745,6 +3075,7 @@ def contenido_modelo() -> list[dict]:
         "**Dónde se guarda:** en un archivo de tu equipo (carpeta de datos de la aplicación), no en el repositorio. En "
         "un servidor en la nube (por ejemplo Render, plan gratuito) el disco es efímero: la lista personalizada no "
         "persiste entre reinicios."]})
+    secciones.append(seccion_regimen())
     secciones.append(_seccion_valor_justo())
     return secciones
 
@@ -2929,6 +3260,9 @@ class Vista:
                                        on_change=lambda e: self._toggle_vj(e.value))
                 self._ayuda("valor_justo")
             with ui.row().classes("w-full items-center no-wrap justify-between"):
+                self.sw_reg = ui.switch("Mostrar régimen", value=True, on_change=lambda e: self.refrescar(solo_figura=True))
+                self._ayuda("regimen")
+            with ui.row().classes("w-full items-center no-wrap justify-between"):
                 self.sw_bt = ui.switch("Backtest (lento)", value=True)
                 self._ayuda("backtest")
             with ui.row().classes("w-full items-center no-wrap justify-between"):
@@ -2975,9 +3309,36 @@ class Vista:
                                               "componentes sin dato se excluyen: no cuentan como 0 ni como neutro.")
                         self.tarj_excl = ui.label("").classes("text-caption txt-aviso") \
                             .style("max-width: 210px; white-space: normal")
+            with ui.card().classes("min-w-[220px] p-3 gap-1").props("data-tarjeta=regimen"):
+                ui.label("Régimen (Weinstein · contexto)").classes("text-caption txt-muted")
+                self.reg_chip = ui.label("n/d").classes("etapa-chip etapa-nd").props("data-reg=chip tabindex=0")
+                with self.reg_chip:
+                    self.reg_tip = ui.tooltip("")
+                self.reg_lineas = ui.column().classes("gap-0").props("data-reg=lineas")
+                self.reg_trans = ui.label("").classes("text-caption txt-aviso").style("white-space: normal") \
+                    .props("data-reg=transicion")
             with ui.card().classes("grow p-3"):
                 ui.label("Avisos").classes("text-caption txt-muted")
                 self.avisos = ui.column().classes("gap-0")
+        # Modelo confluente: 3 pilares DESCRIPTIVOS + nota de validacion leida del JSON (siempre visible)
+        with ui.card().classes("w-full p-3 gap-2").props("data-bloque=confluente"):
+            ui.label("Modelo confluente (descriptivo): régimen · nivel · valoración").classes("text-subtitle2")
+            with ui.row().classes("w-full gap-3 items-stretch"):
+                self.conf_val = {}
+                for clave, titulo in (("regimen", "Régimen"), ("nivel", "Nivel (zona más cercana bajo el precio)"),
+                                      ("valoracion", "Valoración (valor justo Medio)")):
+                    with ui.element("div").classes("pilar grow").style("flex: 1 1 220px").props(f"data-pilar={clave}"):
+                        ui.label(titulo).classes("text-caption txt-muted")
+                        self.conf_val[clave] = ui.label("n/d").classes("text-body2").style("font-weight:600")
+                        if clave == "valoracion":
+                            self.btn_conf_vj = ui.button("Calcular valor justo", icon="calculate",
+                                                         on_click=self.calcular_valor_justo) \
+                                .props("dense outline size=sm data-accion=conf-calcular-vj")
+                            self.btn_conf_vj.visible = False
+            self.conf_lectura = ui.label("").classes("text-body2").props("data-conf=lectura")
+            with ui.element("div").classes("nota-validacion w-full").props("data-conf=nota"):
+                self.conf_nota = ui.label("").classes("text-caption").props("data-conf=validacion")
+                self.conf_h4b = ui.label("").classes("text-caption").style("font-weight:600").props("data-conf=h4b")
         # Grafico principal: contenedor vacio; static/charts/grafico_analisis.js crea ahi el grafico Lightweight Charts
         self.grafico = ui.element("div").classes("w-full").style("height: clamp(540px, 78vh, 860px)") \
             .props("data-grafico=analisis")
@@ -3309,6 +3670,7 @@ class Vista:
         """Recalcula escenarios y repinta la pestana (KPIs, barras, serie) y la linea de Analisis, todo coherente."""
         self._vj_actualizar()
         self._vj_refrescar_linea()
+        self._pintar_confluente()      # pilar de valoracion: sigue a los sliders y casillas
         liberar_memoria()
 
     def _vj_refrescar_linea(self) -> None:
@@ -3855,7 +4217,9 @@ class Vista:
             dict(name="cobertura", label="Cobertura", field="cobertura", sortable=True),
             dict(name="mejor_zona", label="Mejor zona", field="mejor_zona", align="left"),
             dict(name="dist_pct", label=f"{ETIQUETA_DIST_RSUP} %".capitalize(), field="dist_pct", sortable=True),
-            dict(name="upside", label="Upside %", field="upside", sortable=True)],
+            dict(name="upside", label="Upside %", field="upside", sortable=True),
+            dict(name="etapa", label="Etapa", field="etapa", sortable=True, align="left"),
+            dict(name="rs", label="RS Mansfield", field="rs", sortable=True)],
             rows=[], row_key="id", pagination=0).props("dense flat bordered dark no-data-label=\"Pulsa Escanear "
                                                        "tu watchlist\"").classes("w-full cursor-pointer")
         self.tabla_wl.add_slot("body-cell-precio", _slot("'$' + props.value.toFixed(2)"))
@@ -3870,6 +4234,14 @@ class Vista:
             "Potencial del valor justo consolidado (todos los modelos, supuestos por defecto) frente al precio. Es una "
             "estimación, no un precio objetivo; n/d si no se calculó (opcional, apagado en la nube)."))
         self.tabla_wl.add_slot("body-cell-cobertura", _PLANTILLA_COBERTURA)
+        self.tabla_wl.add_slot("body-cell-etapa", (
+            "<q-td :props=\"props\"><span :class=\"'etapa-chip etapa-mini etapa-' + (props.value == null ? 'nd' : "
+            "props.value)\">{{ props.row.etapa_txt }}</span></q-td>"))
+        self.tabla_wl.add_slot("body-cell-rs", _slot("((props.value > 0 ? '+' : '') + props.value.toFixed(1))"))
+        self.tabla_wl.add_slot("header-cell-etapa", _cabecera_con_ayuda(
+            "Etapa de Weinstein actual (contexto descriptivo; no cambia el orden del ranking ni es una señal)."))
+        self.tabla_wl.add_slot("header-cell-rs", _cabecera_con_ayuda(
+            "Fuerza relativa de Mansfield frente al S&P 500: positivo = mejor que el mercado en el último año."))
         self.tabla_wl.add_slot("header-cell-cobertura", _cabecera_con_ayuda(
             "Parte del peso de la Confiabilidad que tenía dato (pasa el ratón por una celda para ver qué quedó sin "
             "dato). Scores con cobertura distinta no son comparables."))
@@ -4135,15 +4507,18 @@ class Vista:
         res = CACHE.get(self.ticker or "")
         capital = self._capital() or 1000.0
         if res is None:
+            self._zonas_vista = []
             self._pintar_grafico(None, [], None, None)
             self.tabla.rows = []
             self.tabla.update()
             self._tarjetas(None, [])
             self._vj_actualizar()
+            self._pintar_confluente()
             return
         act = familias_activas(k for k, v in self.activos.items() if v)
         av = anclas_valoracion(res)
         zonas = filtrar_zonas(res.get("zonas") or [], act, av, capital)
+        self._zonas_vista = zonas
         c = res.get("confiabilidad") or {}
         cob = _num(c.get("cobertura"))
         sub = (f"Confluencia {_fmt(res.get('confluencia_score'))}/100 | Confiabilidad {_fmt(c.get('indice'))}/100"
@@ -4160,6 +4535,7 @@ class Vista:
         self.tabla.selected = [f for f in filas if f["id"] == self.nivel_sel]
         self.tabla.update()
         self._tarjetas(res, zonas)
+        self._pintar_confluente()
 
     def _pintar_grafico(self, res: dict | None, zonas: list[dict], anclas: list[dict] | None, sub: str | None,
                         vj: dict | None = None) -> None:
@@ -4168,13 +4544,17 @@ class Vista:
         res = res or {}
         ticker = res.get("ticker") or self.ticker or "-"
         anios = self.anios_velas if self.anios_velas is not None else anios_velas_defecto()
-        huella = huella_datos(ticker, res.get("df"), res.get("form4"), res.get("r13f"), anios)
+        reg_sem = res.get("regimen_semanal") or []
+        huella = huella_datos(ticker, res.get("df"), res.get("form4"), res.get("r13f"), anios) + (
+            len(reg_sem), reg_sem[-1].get("fecha") if reg_sem else None)
         enviar = huella != self._grafico_huella or self.grafico_datos is None
         if enviar:
-            self.grafico_datos = datos_grafico(res.get("df"), ticker, res.get("form4"), res.get("r13f"), anios)
+            self.grafico_datos = datos_grafico(res.get("df"), ticker, res.get("form4"), res.get("r13f"), anios,
+                                               regimen_semanal=reg_sem)
             self._grafico_huella = huella
         self.grafico_overlays = overlays_grafico(self.grafico_datos, ticker, zonas, res.get("precio_actual"), anclas,
-                                                 self.nivel_sel, sub, vj)
+                                                 self.nivel_sel, sub, vj,
+                                                 regimen=bool(getattr(self, "sw_reg", None) is None or self.sw_reg.value))
         if not self._analisis_visible():   # contenedor fuera del DOM: se envia al volver a Analisis (_grafico_reaplicar)
             self._grafico_pendiente = True
             return
@@ -4190,7 +4570,52 @@ class Vista:
         except RuntimeError:   # sin bucle de eventos (pruebas unitarias sin servidor) o cliente ya eliminado: nada que pintar
             pass
 
+    def _pintar_regimen(self, res: dict | None) -> None:
+        """Chip de regimen (color por etapa) con RS, pendiente y distancia a la SMA30, semanas y confianza heuristica."""
+        rr = resumen_regimen((res or {}).get("regimen")) if res else resumen_regimen(None)
+        if res is None:
+            rr = {**rr, "texto": "n/d", "tooltip": "Pulsa Recalcular o «Calcular valor justo» para obtener el régimen."}
+        self.reg_chip.classes(remove="etapa-1 etapa-2 etapa-3 etapa-4 etapa-nd", add=rr["clase"])
+        self.reg_chip.text = rr["texto"]
+        self.reg_chip.props(f"data-etapa={rr['etapa'] if rr['etapa'] is not None else 'nd'}")
+        self.reg_tip.text = rr["tooltip"] or ""
+        self.reg_lineas.clear()
+        with self.reg_lineas:
+            for linea in rr["lineas"]:
+                self.ui.label(linea).classes("text-caption txt-muted").style("white-space: normal")
+        self.reg_trans.text = rr["transicion"] or ""
+
+    def _pintar_confluente(self) -> None:
+        """Bloque «Modelo confluente»: pilares, lectura en una linea y nota de validacion (siempre visible)."""
+        if not hasattr(self, "conf_val"):
+            return
+        res = CACHE.get(self.ticker or "")
+        nota = nota_validacion_regimen()
+        self.conf_nota.text, self.conf_h4b.text = nota["texto"], nota["h4b"]
+        if res is None:
+            for k in self.conf_val:
+                self.conf_val[k].text = "n/d"
+            self.btn_conf_vj.visible = False
+            self.conf_lectura.text = ""
+            return
+        vj = self.vj_agg if (self.vj_ticker == self.ticker and self.vj_agg) else None
+        pil = pilares_confluentes(res, getattr(self, "_zonas_vista", None) or [], vj)
+        rr = pil["regimen"]
+        self.conf_val["regimen"].text = (rr["texto"] + ("" if rr["rs"] is None else
+                                                        f" · RS {rr['rs']:+.1f}".replace(".", ",")))
+        self.conf_val["nivel"].text = pil["nivel"]["texto"] if pil["nivel"] else "Sin zonas bajo el precio"
+        if pil["valoracion"]:
+            self.conf_val["valoracion"].text = pil["valoracion"]["texto"]
+            self.btn_conf_vj.visible = False
+        else:
+            self.conf_val["valoracion"].text = "Sin calcular"
+            self.btn_conf_vj.visible = True
+            self.btn_conf_vj.text = f"Calcular valor justo de {self.ticker}" if self.ticker else "Calcular valor justo"
+        self.conf_lectura.text = "Lectura: " + pil["lectura"]
+        self.pilares = pil
+
     def _tarjetas(self, res: dict | None, zonas: list[dict]) -> None:
+        self._pintar_regimen(res)
         self.avisos.clear()
         if res is None:
             for k in self.tarj:

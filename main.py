@@ -37,6 +37,58 @@ NOMBRES_COMPONENTES = {"respaldo_13f_form4": "13F/Form 4", "stock_act": "STOCK A
                        "backtest": "backtest", "confluencia": "confluencia"}
 
 
+# --- Regimen de Weinstein (CONTEXTO DESCRIPTIVO: la validacion OOS no lo soporta como filtro de entradas) ----------
+def _benchmark():
+    """OHLCV diario del benchmark del RS de Mansfield (``regimen.benchmark_por_defecto``, con su cache). Punto unico que
+    los tests sustituyen (sin red)."""
+    from src.levels.regimen import benchmark_por_defecto
+    return benchmark_por_defecto()
+
+
+def _num_o_none(v):
+    try:
+        f = float(v)
+    except (TypeError, ValueError):
+        return None
+    return f if np.isfinite(f) else None
+
+
+def serie_etapas_ligera(etapas: pd.DataFrame) -> list[dict]:
+    """Serie semanal liviana para el grafico: ``{fecha (viernes ISO), etapa (1-4 o None), sma30w, rs_mansfield}``."""
+    out = []
+    for semana, f in etapas.iterrows():
+        e = f.get("etapa")
+        out.append({"fecha": pd.Timestamp(semana).strftime("%Y-%m-%d"),
+                    "etapa": None if e is None or e is pd.NA or (isinstance(e, float) and not np.isfinite(e)) else int(e),
+                    "sma30w": _num_o_none(f.get("sma30w")), "rs_mansfield": _num_o_none(f.get("rs_mansfield"))})
+    return out
+
+
+def calcular_regimen(df: pd.DataFrame, benchmark: pd.DataFrame | None = None) -> tuple[dict | None, list[dict], str | None]:
+    """(regimen actual serializable, serie semanal ligera, motivo si no se pudo calcular). Nunca lanza.
+
+    El regimen describe la tendencia (etapa de Weinstein + RS de Mansfield); NO es una senal: la validacion pre-registrada
+    (docs/METODOLOGIA.md seccion 9) no encontro que filtrar las entradas por etapa mejore los resultados fuera de muestra.
+    Con poca historia (nube: 3 anios) la etapa puede quedar nula con ``motivo``."""
+    try:
+        from src.levels import regimen as rg
+        bench = _benchmark() if benchmark is None else benchmark
+        r = rg.regimen_actual(df, bench)
+        et = rg.etapas_weinstein(df, bench)
+        if r.get("fecha_semana") is not None:   # misma ultima semana que el regimen (sin sesion en curso)
+            et = et[et.index <= pd.Timestamp(r["fecha_semana"])]
+    except Exception as e:  # noqa: BLE001
+        return None, [], f"{type(e).__name__}: {e}"
+    reg = {k: (pd.Timestamp(v).strftime("%Y-%m-%d") if k == "fecha_semana" and v is not None else v) for k, v in r.items()}
+    return reg, serie_etapas_ligera(et), None
+
+
+def permisos_regimen(etapa, rs_mansfield) -> dict[str, bool]:
+    """``entrada_permitida`` de cada politica del pre-registro para la etapa ACTUAL (descriptivo, no una recomendacion)."""
+    from src.levels.regimen import POLITICAS, entrada_permitida
+    return {pol: bool(entrada_permitida(etapa, rs_mansfield, pol)) for pol in POLITICAS}
+
+
 # --- CLI ---------------------------------------------------------------------------------------------
 def build_parser() -> argparse.ArgumentParser:
     p = argparse.ArgumentParser(prog="main.py", description="Screener de niveles de compra institucionales")
@@ -318,7 +370,7 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
     res = {"ticker": ticker, "fecha": datetime.now().strftime("%Y-%m-%d"), "capital": capital,
            "precio_actual": None, "zonas": [], "errores": [], "avisos": [], "df": None, "form4": None, "r13f": None,
            "r13f_fallidos": [], "r13f_consultados": None, "anios_backtest": None, "n_ordenes": None,
-           "n_fills": None, "backtest_alcance": None, "componentes_sin_dato": []}
+           "n_fills": None, "backtest_alcance": None, "componentes_sin_dato": [], "regimen": None, "regimen_semanal": []}
 
     def err(etapa, e):
         res["errores"].append(f"{etapa}: {type(e).__name__}: {e}")
@@ -366,6 +418,22 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
     except Exception as e:  # noqa: BLE001
         err("zonas", e)
     prim = zonas_raw.get("primario")
+
+    # 2b. Regimen de Weinstein + RS de Mansfield (contexto descriptivo; no interviene en zonas, scores ni valor justo)
+    log("regimen (Weinstein / Mansfield)")
+    reg, serie_reg, motivo_reg = calcular_regimen(df)
+    res["regimen"], res["regimen_semanal"] = reg, serie_reg
+    if reg is None:
+        res["avisos"].append(f"Régimen no disponible (benchmark o datos): {motivo_reg}")
+    else:
+        if reg.get("etapa") is None and reg.get("motivo"):
+            res["avisos"].append(f"Régimen sin etapa: {reg['motivo']}")
+        try:
+            permisos = permisos_regimen(reg.get("etapa"), reg.get("rs_mansfield"))
+            for z in res["zonas"]:
+                z["entrada_permitida"] = dict(permisos)
+        except Exception as e:  # noqa: BLE001
+            err("regimen", e)
 
     # 3. Pisos de valoracion (P/E propio, EV/FCF, DCF, log-reg) -> numero de anclas de valoracion en la zona
     #    None = la valoracion no se pudo consultar (dato no disponible); 0 = consultada y ninguna ancla cae en la zona.

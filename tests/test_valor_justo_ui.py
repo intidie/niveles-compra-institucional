@@ -201,7 +201,7 @@ def test_vista_estructura_de_bloques_y_acordeones_cerrados(cliente, vista):
     from nicegui import ui
     els = list(cliente.elements.values())
     bloques = [e.props["data-bloque"] for e in els if "data-bloque" in e.props]
-    assert bloques == ["kpis", "pistas", "historico", "desglose"]
+    assert bloques == ["confluente", "kpis", "pistas", "historico", "desglose"]      # confluente = pestaña Análisis
     exp = {e.props["data-exp"]: e for e in els if isinstance(e, ui.expansion) and "data-exp" in e.props}
     assert set(exp) == {"vj-guia", "vj-ayuda", "vj-barras", "vj-explicacion", "vj-supuestos", "vj-modelos", "vj-parametros"}
     assert all(e.props["model-value"] is False or not e.value for e in exp.values())          # colapsados por defecto

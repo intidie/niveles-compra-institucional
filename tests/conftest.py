@@ -33,3 +33,17 @@ def zonas():
 def _datos_usuario_aislados(tmp_path, monkeypatch):
     """Nunca tocar el directorio de datos real del usuario (watchlist personalizada) durante los tests."""
     monkeypatch.setenv("NIVELES_DATA_DIR", str(tmp_path / "datos_usuario"))
+
+
+def benchmark_sintetico() -> pd.DataFrame:
+    """Benchmark diario determinista (2000-2030, subida suave) para el RS de Mansfield sin red."""
+    idx = pd.bdate_range("2000-01-03", "2030-12-31")
+    c = 1000.0 * np.exp(np.linspace(0.0, 2.0, len(idx)))
+    return pd.DataFrame({"Open": c, "High": c * 1.002, "Low": c * 0.998, "Close": c, "Volume": 1e9}, index=idx)
+
+
+@pytest.fixture(autouse=True)
+def _benchmark_sin_red(monkeypatch):
+    """``main.analizar_ticker`` calcula el regimen con el benchmark del RS: en los tests nunca se descarga (sintetico)."""
+    import main
+    monkeypatch.setattr(main, "_benchmark", benchmark_sintetico)
