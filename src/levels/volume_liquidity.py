@@ -73,12 +73,77 @@ def _ancla(tipo, nombre, lo, hi=None, **meta):
 
 
 # --- 1. Volume Profile --------------------------------------------------------------------------
-def volume_profile(df: pd.DataFrame, anios: int = VP_ANIOS, atr: float | None = None) -> dict:
+# Convenciones del perfil (auditadas contra el estandar CBOT/Dalton y contra srlcarlg/srl-python-indicators; ver
+# tests/test_perfil_volumen_referencia.py). Los valores por defecto son los HISTORICOS, con los que se calibraron las
+# zonas (docs/METODOLOGIA.md); cambiarlos mueve POC/VAL/VAH y por tanto las zonas.
+SUAVIZAR_POC_VA = True   # True (historico): POC y Value Area sobre el histograma suavizado (sigma = SUAVIZADO_BINS).
+                         # False: POC = bin de mayor volumen CRUDO y VA sobre el histograma crudo (estandar Dalton).
+REPARTO_VOLUMEN = "bins"  # "bins" (historico): volumen de la vela a partes iguales entre los bins que toca [Low, High].
+                          # "solape": proporcional a la fraccion de [Low, High] que cae en cada bin (uniforme exacto).
+REPARTOS = ("bins", "solape")
+
+
+def histograma_volumen(lows, highs, vols, lo_g: float, paso: float, n: int,
+                       reparto: str = REPARTO_VOLUMEN) -> np.ndarray:
+    """Histograma de volumen por precio (``n`` bins de ancho ``paso`` desde ``lo_g``). Conserva el volumen total.
+
+    * ``"bins"``: cada vela reparte su volumen a partes iguales entre los bins i0..i1 que toca su rango (un bin tocado
+      solo en el borde recibe la misma parte que uno cubierto entero).
+    * ``"solape"``: reparte en proporcion a la longitud de [Low, High] dentro de cada bin (distribucion uniforme del
+      volumen en el rango de la vela); una vela sin rango (High == Low) asigna todo a su bin.
+    """
+    if reparto not in REPARTOS:
+        raise ValueError(f"reparto desconocido: {reparto!r}; opciones {REPARTOS}")
+    hist = np.zeros(n)
+    for l, h, v in zip(lows, highs, vols):
+        i0 = min(int((l - lo_g) // paso), n - 1)
+        i1 = min(int((h - lo_g) // paso), n - 1)
+        if reparto == "bins" or h <= l or i0 == i1:
+            hist[i0:i1 + 1] += v / (i1 - i0 + 1)
+            continue
+        bordes = lo_g + paso * np.arange(i0, i1 + 2)
+        solape = np.minimum(bordes[1:], h) - np.maximum(bordes[:-1], l)
+        solape = np.clip(solape, 0.0, None)
+        if solape.sum() <= 0:
+            hist[i0:i1 + 1] += v / (i1 - i0 + 1)
+        else:
+            hist[i0:i1 + 1] += v * solape / solape.sum()
+    return hist
+
+
+def value_area(hist: np.ndarray, pct: float = VALUE_AREA_PCT, i_poc: int | None = None) -> tuple[int, int]:
+    """Indices (a, b) del Value Area (Steidlmayer/Dalton): desde el POC se anade, fila a fila, el bin adyacente con
+    mas volumen (empate: hacia arriba) hasta reunir ``pct`` del total. Variante de una fila; la del CBOT compara pares
+    de filas (diferencia tipica <= 1 bin en cada borde)."""
+    hist = np.asarray(hist, dtype=float)
+    n = hist.size
+    i_poc = int(np.argmax(hist)) if i_poc is None else int(i_poc)
+    total, acum = hist.sum(), hist[i_poc]
+    a = b = i_poc
+    while acum < pct * total and (a > 0 or b < n - 1):
+        up = hist[b + 1] if b < n - 1 else -1.0
+        dn = hist[a - 1] if a > 0 else -1.0
+        if up >= dn:
+            b += 1
+            acum += hist[b]
+        else:
+            a -= 1
+            acum += hist[a]
+    return a, b
+
+
+def volume_profile(df: pd.DataFrame, anios: int = VP_ANIOS, atr: float | None = None,
+                   suavizar_poc_va: bool | None = None, reparto: str | None = None) -> dict:
     """Perfil de volumen de ``anios`` anios: POC, HVN, VAL y VAH.
 
-    El volumen de cada vela se reparte uniformemente entre los bins que cubre [Low, High]
+    El volumen de cada vela se reparte entre los bins que cubre [Low, High]
     (no se usa solo el cierre, para no depender de un precio puntual: Regla de Invarianza).
+    ``suavizar_poc_va`` y ``reparto`` (None = constantes del modulo ``SUAVIZAR_POC_VA`` / ``REPARTO_VOLUMEN``) fijan las
+    convenciones; ``poc_crudo``/``val_crudo``/``vah_crudo`` dan siempre el POC y el Value Area estandar (histograma
+    crudo) como referencia, sin afectar a las anclas.
     """
+    suavizar_poc_va = SUAVIZAR_POC_VA if suavizar_poc_va is None else suavizar_poc_va
+    reparto = REPARTO_VOLUMEN if reparto is None else reparto
     d = _normalizar(df)
     d = d[d.index >= d.index[-1] - pd.DateOffset(years=anios)]
     atr = atr or atr_estructural_semanal(df)
@@ -86,31 +151,21 @@ def volume_profile(df: pd.DataFrame, anios: int = VP_ANIOS, atr: float | None = 
     lo_g, hi_g = float(d["Low"].min()), float(d["High"].max())
     n = max(int(np.ceil((hi_g - lo_g) / paso)), 10)
     edges = lo_g + paso * np.arange(n + 1)
-    hist = np.zeros(n)
-    lows, highs, vols = d["Low"].values, d["High"].values, d["Volume"].values
-    for l, h, v in zip(lows, highs, vols):
-        i0 = min(int((l - lo_g) // paso), n - 1)
-        i1 = min(int((h - lo_g) // paso), n - 1)
-        hist[i0:i1 + 1] += v / (i1 - i0 + 1)
+    hist = histograma_volumen(d["Low"].values, d["High"].values, d["Volume"].values, lo_g, paso, n, reparto)
     suav = gaussian_filter1d(hist, SUAVIZADO_BINS)
     centros = (edges[:-1] + edges[1:]) / 2.0
 
-    i_poc = int(np.argmax(suav))
-    # Value Area (Dalton): expandir desde el POC hacia el lado con mas volumen hasta 70 %.
-    total, acum = suav.sum(), suav[i_poc]
-    a = b = i_poc
-    while acum < VALUE_AREA_PCT * total and (a > 0 or b < n - 1):
-        up = suav[b + 1] if b < n - 1 else -1.0
-        dn = suav[a - 1] if a > 0 else -1.0
-        if up >= dn:
-            b += 1
-            acum += suav[b]
-        else:
-            a -= 1
-            acum += suav[a]
+    # POC y Value Area (Dalton: expandir desde el POC hacia el lado con mas volumen hasta 70 %).
+    base = suav if suavizar_poc_va else hist
+    i_poc = int(np.argmax(base))
+    a, b = value_area(base, VALUE_AREA_PCT, i_poc)
     val, vah = float(edges[a]), float(edges[b + 1])
+    i_poc_c = int(np.argmax(hist))
+    a_c, b_c = value_area(hist, VALUE_AREA_PCT, i_poc_c)
 
-    picos, props = find_peaks(suav, prominence=HVN_PROMINENCIA_FRAC * suav[i_poc])
+    i_poc_s = int(np.argmax(suav))
+    total = suav.sum()
+    picos, props = find_peaks(suav, prominence=HVN_PROMINENCIA_FRAC * suav[i_poc_s])
     hvn = []
     for p, w_ in zip(picos, props["prominences"]):
         # Rango del HVN = ancho a media altura (FWHM) del pico suavizado.
@@ -124,7 +179,9 @@ def volume_profile(df: pd.DataFrame, anios: int = VP_ANIOS, atr: float | None = 
         hvn.append({"precio": float(centros[p]), "lo": float(edges[l]), "hi": float(edges[r + 1]),
                     "pct_volumen": float(suav[p] / total * 100.0), "prominencia": float(w_)})
     return {"poc": float(centros[i_poc]), "val": val, "vah": vah, "hvn": hvn,
-            "bin": float(paso), "anios": anios, "atr_semanal": float(atr)}
+            "bin": float(paso), "anios": anios, "atr_semanal": float(atr),
+            "poc_crudo": float(centros[i_poc_c]), "val_crudo": float(edges[a_c]), "vah_crudo": float(edges[b_c + 1]),
+            "suavizar_poc_va": bool(suavizar_poc_va), "reparto": reparto}
 
 
 # --- 2. Anchored VWAP ---------------------------------------------------------------------------
