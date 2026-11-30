@@ -82,6 +82,19 @@
     if (!d || d.vacio || !T) return;
     var ctx = s.context, W = s.mediaSize.width, H = s.mediaSize.height;
     var ts = ov.chart.timeScale(), sr = ov.series;
+    // regimen de Weinstein: fondo vertical muy tenue por tramo de etapa (contexto descriptivo, no una senal)
+    if (o && o.regimen && d.regimen && d.regimen.bandas && T.etapas) {
+      var rng = ts.getVisibleRange();
+      d.regimen.bandas.forEach(function (b) {
+        if (rng && (b.t1 < rng.from || b.t0 > rng.to)) return;
+        var x0 = ts.timeToCoordinate(b.t0), x1 = ts.timeToCoordinate(b.t1);
+        if (x0 === null && x1 === null) return;
+        if (x0 === null) x0 = 0;
+        if (x1 === null) x1 = W;
+        ctx.fillStyle = hexA(T.etapas[String(b.e)], 0.075);
+        ctx.fillRect(Math.min(x0, x1), 0, Math.max(1, Math.abs(x1 - x0)), H);
+      });
+    }
     // trimestres 13F: banda vertical translucida
     (d.q13 || []).forEach(function (q) {
       var x0 = ts.timeToCoordinate(q.t0), x1 = ts.timeToCoordinate(q.t);
@@ -280,6 +293,10 @@
       color: T.muted, lineWidth: 1, lineStyle: LC.LineStyle.Dotted, priceLineVisible: false, lastValueVisible: false,
       crosshairMarkerVisible: false
     });
+    st.sma30 = st.chart.addSeries(LC.LineSeries, {
+      color: T.color_sma30 || T.muted, lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
+      crosshairMarkerVisible: false, visible: false
+    });
     st.overlay = crearOverlay(st);
     st.velas.attachPrimitive(st.overlay);
     st.lineas = [];
@@ -345,6 +362,7 @@
     if (!d || d.vacio) return;
     chip('■', T.vela_alza, 'Precio');
     if (d.tiene_sma) chip('┈', T.muted, 'SMA 200D');
+    if (o && o.regimen && d.regimen) chip('━', T.color_sma30 || T.muted, 'SMA 30 sem. · fondo = etapa Weinstein');
     if (d.form4 && d.form4.length) chip('▲', T.color_form4, 'Compra insider Form 4 (P) x' + d.form4.length);
     if (d.q13 && d.q13.length) chip('◆', T.color_13f, 'Acumulación 13F x' + d.q13.length);
     if (o && o.anclas && o.anclas.length) chip('┈', T.color_valoracion, 'Valoración (DCF / P/E)');
@@ -372,7 +390,7 @@
     if (m.datos) {
       m.datos = false;
       if (!d || d.vacio) {
-        st.velas.setData([]); st.sma.setData([]);
+        st.velas.setData([]); st.sma.setData([]); st.sma30.setData([]);
         mensajeVacio(st, (d && d.vacio) || 'Sin datos de mercado');
         st.n = 0;
       } else {
@@ -383,6 +401,10 @@
         var sm = [];
         if (d.sma) for (i = 0; i < n; i++) if (d.sma[i] !== null && d.sma[i] !== undefined) sm.push({ time: d.t[i], value: d.sma[i] });
         st.sma.setData(sm);
+        var s30 = [], rg30 = d.regimen && d.regimen.sma;   // SMA30 semanal llevada a escala diaria de forma causal
+        if (rg30) for (i = 0; i < n; i++) if (rg30[i] !== null && rg30[i] !== undefined) s30.push({ time: d.t[i], value: rg30[i] });
+        st.sma30.setData(s30);
+        st.n30 = s30.length;
         st.n = n;
         st.ajustePend = false;
         if (st.caja.clientWidth > 0 && st.caja.clientHeight > 0) requestAnimationFrame(function () { rangoInicial(st); });
@@ -400,6 +422,7 @@
           axisLabelVisible: true, axisLabelColor: T.color_fair_value, axisLabelTextColor: T.bg_pagina, title: ''
         }));
       }
+      st.sma30.applyOptions({ visible: !!(o && o.regimen && d && !d.vacio && st.n30) });
       // re-evalua el autoscale (cambia el proveedor de rango) y repinta el primitive
       st.velas.applyOptions({ autoscaleInfoProvider: function (orig) { return extender(st, orig()); } });
     }
@@ -496,7 +519,9 @@
       precioArriba: st.velas.coordinateToPrice(0), precioAbajo: st.velas.coordinateToPrice(H),
       zonas: (o.zonas || []).length, anclas: (o.anclas || []).length, form4: (d.form4 || []).length, q13: (d.q13 || []).length,
       vp: d.vp && d.vp.p ? d.vp.p.length : 0, vj: o.vj ? o.vj.etiqueta : null, lineas: (st.lineas || []).length,
-      rotulos: st.rotulos || [], marcas: (st.hits || []).length, errores: ERR.length, titulo: o.titulo || null
+      rotulos: st.rotulos || [], marcas: (st.hits || []).length, errores: ERR.length, titulo: o.titulo || null,
+      regimen: !!o.regimen, sma30: st.n30 || 0, sma30Visible: !!(st.sma30 && st.sma30.options().visible),
+      bandasEtapa: d.regimen && d.regimen.bandas ? d.regimen.bandas.length : 0
     };
   }
   window.NivelesGrafico = { actualizar: actualizar, ajustar: ajustar, zoom: zoom, estado: estado, _reg: REG };

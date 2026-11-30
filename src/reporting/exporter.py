@@ -108,9 +108,22 @@ def aplanar_resultado(res: dict) -> dict:
         "bt_ret60_mediana": bt.get("ret60_mediana"), "bt_ret120_mediana": bt.get("ret120_mediana"),
         "bt_ret252_mediana": bt.get("ret252_mediana"), "bt_mae60_mediana": bt.get("mae60_mediana"),
         "capital": res.get("capital"), "capital_alcance": CAPITAL_ALCANCE,
+        "regimen_etapa": (res.get("regimen") or {}).get("etapa"),
+        "regimen_etapa_nombre": (res.get("regimen") or {}).get("etapa_nombre"),
+        "regimen_rs_mansfield": (res.get("regimen") or {}).get("rs_mansfield"),
+        "regimen_semanas_en_etapa": (res.get("regimen") or {}).get("semanas_en_etapa"),
         "avisos": _lista_txt(res.get("avisos")),
         "errores": "; ".join(res.get("errores", [])) or None,
     }
+
+
+def _zona_plana(z: dict) -> dict:
+    """Zona para el CSV: ``entrada_permitida`` (dict por politica de regimen, DESCRIPTIVO) en columnas
+    ``entrada_permitida_<politica>``."""
+    out = {k: v for k, v in z.items() if k != "entrada_permitida"}
+    for pol, v in (z.get("entrada_permitida") or {}).items():
+        out[f"entrada_permitida_{pol}"] = v
+    return out
 
 
 def _formatos(formatos) -> tuple:
@@ -138,7 +151,8 @@ def exportar_resultados(resultados: list[dict], nombre: str, directorio: str | N
         ruta = os.path.join(out, f"{nombre}.csv")
         pd.DataFrame([aplanar_resultado(r) for r in resultados]).to_csv(ruta, index=False, encoding="utf-8")
         rutas["csv"] = ruta
-        zonas = [{"ticker": r.get("ticker"), **z, "dist_ref": "r_sup"} for r in resultados for z in (r.get("zonas") or [])]
+        zonas = [{"ticker": r.get("ticker"), **_zona_plana(z), "dist_ref": "r_sup"}
+                 for r in resultados for z in (r.get("zonas") or [])]
         if zonas:
             rz = os.path.join(out, f"{nombre}_zonas.csv")
             pd.DataFrame(a_serializable(zonas)).to_csv(rz, index=False, encoding="utf-8")

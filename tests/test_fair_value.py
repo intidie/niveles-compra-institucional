@@ -1236,7 +1236,7 @@ def test_modelo_seccion_valor_justo_se_renderiza_en_su_expansion(cliente):
     ui_mod.renderizar_modelo(ui_mod.contenido_modelo())
     exp = [e for e in cliente.elements.values() if isinstance(e, ui.expansion)]
     assert exp[-1].props["data-seccion"] == "valor_justo" and exp[-1].props["model-value"] is False
-    assert exp[-1].props["label"].startswith("10. Valor justo")
+    assert re.match(r"\d+\. Valor justo", exp[-1].props["label"])     # ultima seccion (su numero depende de las anteriores)
 
 
 def test_nota_valor_justo_en_la_guia_post_resultados():

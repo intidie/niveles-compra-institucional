@@ -18,6 +18,15 @@ watchlist personalizada se guarda en `%APPDATA%\NivelesInstitucionales`.
 
 > No es asesoría financiera. El ranking organiza candidatos; no predice retornos (ver la pestaña **Modelo**).
 
+**Régimen de Weinstein (contexto, no una señal).** La pestaña Análisis muestra la etapa de la acción (1 base, 2 avance,
+3 techo, 4 declive, por la media de 30 semanas y su pendiente) y la fuerza relativa de Mansfield frente al S&P 500, con un
+chip de color; el gráfico dibuja la media de 30 semanas y un fondo tenue por etapa (interruptor **Mostrar régimen**). El
+bloque **Modelo confluente** junta tres pilares descriptivos (régimen, zona más cercana bajo el precio y valoración) y,
+siempre visible, la nota de la validación pre-registrada: fuera de muestra (2022-2026) el filtro de régimen **no mejoró**
+los resultados de forma significativa y la orden límite en la zona rindió menos que comprar al cierre por intención de
+operar (cifras leídas de `src/validation/resultados_regimen.json`; detalle en la pestaña Modelo y en
+docs/METODOLOGIA.md §9). La Watchlist añade las columnas Etapa y RS Mansfield sin cambiar el orden del ranking.
+
 ## Uso local
 
 Abre la aplicación y, en la pestaña **Análisis**, elige un ticker (por ejemplo `NVDA`), el capital por ticker y pulsa
@@ -28,8 +37,8 @@ La pestaña **Valor Justo** calcula una batería de modelos de valoración (DCF 
 con perpetuidad o múltiplo de salida; P/E, EV/EBITDA, EV/Ingresos, EV/OCF, EV/FCF, P/B, P/FCF, P/S, P/FFO; DDM; EPV; Graham;
 Lynch; retorno en exceso para bancos). Un **perfil sectorial** (chip «Metodología») decide qué modelos arrancan activos
 (p. ej. sin Graham ni P/B en tecnología, retorno en exceso en bancos, P/FFO en REITs); puedes cambiarlos y «Restaurar
-perfil» vuelve a ellos. Los modelos que se alejan más de ±80 % de la mediana se descartan con los estados financieros de SEC EDGAR, en **dos
-escenarios: Medio y Pesimista** (no hay optimista). El consolidado pondera cada familia (DCF, Múltiplos, Valor /
+perfil» vuelve a ellos; los modelos que se alejan más de ±80 % de la mediana se descartan. Usa los estados financieros
+de SEC EDGAR, en **dos escenarios: Medio y Pesimista** (no hay optimista). El consolidado pondera cada familia (DCF, Múltiplos, Valor /
 Dividendos) según cuántos modelos aporta, con rendimientos decrecientes (raíz del número de modelos, tope 9, mínimo
 10 %); la tarjeta muestra los pesos reales del ticker. El P/E mezcla el EPS forward solo cuando el EPS contable está muy
 deprimido (p. ej. por la amortización de una adquisición), y en ADRs las cifras se convierten al tipo de cambio vigente

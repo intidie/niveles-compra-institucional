@@ -19,6 +19,8 @@ datas = [
     (os.path.join(RAIZ, "docs", "METODOLOGIA.md"), "docs"),
     (os.path.join(RAIZ, "docs", "GUIA_POST_RESULTADOS.md"), "docs"),
     (os.path.join(RAIZ, "src", "validation", "pesos_calibrados.json"), os.path.join("src", "validation")),
+    # Resultados de la validacion walk-forward/OOS del regimen (los lee la UI: bloque confluente y seccion Modelo).
+    (os.path.join(RAIZ, "src", "validation", "resultados_regimen.json"), os.path.join("src", "validation")),
     # TradingView Lightweight Charts (standalone, Apache-2.0) + grafico_analisis.js: se sirven en local (sin CDN) desde
     # <raiz de recursos>/static con app.add_static_files (app_ui.DIR_STATIC = userdata.recurso("static")).
     (os.path.join(RAIZ, "static"), "static"),
