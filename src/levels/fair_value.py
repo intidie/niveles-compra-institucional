@@ -70,6 +70,23 @@ Ronda ADR / forward / ponderacion (cambios respecto de la ronda anterior)
 * Contrato UI: ``min_52s``, ``max_52s``, ``analistas_*``, ``eps_forward``, ``fx_*``, ``ratio_adr`` en ``EntradasValoracion``;
   ``rango_modelos`` y ``piso_pesimista`` en ``calcular_escenarios``.
 
+Ronda de perfiles (WACC de mercado, consenso, multiplo de salida, enrutador)
+----------------------------------------------------------------------------
+* WACC CAPM: Rf = ^TNX (respaldo 4.2 %), beta de Blume acotada a [0.65, 1.85], ERP 4.75 %, ke = Rf + beta*ERP; WACC Medio en
+  [7.0 %, 13.5 %]; Pesimista = Medio + 200 pb con minimo 11 % (con el Medio desde 7 % un minimo de 12.5 % seria > 5 pp). g∞ Medio 3.0 %.
+* Consenso forward (yfinance ``revenue_estimate``/``earnings_estimate``, 0y y +1y; cache 6 h en disco solo en local): los anios 1-2
+  del DCF usan el consenso y luego convergen linealmente a g∞ (Pesimista: consenso x 65 %, tope 15 %). Sin consenso, el crecimiento
+  fundamental. El FCF y el margen FCF/Ingresos ya son netos de capex (no se resta de nuevo); el DCF por EBITDA lo resta una vez.
+* DCF con multiplo de salida (``dcf_5y_ebitda_exit``, ``dcf_10y_ebitda_exit``, ``dcf_10y_revenue_exit``): TV = metrica_N x M descontado
+  al FINAL del anio N (venta en N; Gordon va en N-0.5). M = 0.5 x multiplo normalizado (empresa+sector) + 0.5 x multiplo implicito de
+  Gordon, acotado a [8x, 28x] (EBITDA) o [0.5x, 15x] (ingresos).
+* ``perfil_valoracion(entradas)``: enrutador (pre-rentable > financiero > REIT > intensivo en capital > Tech/asset-light > general)
+  que decide los modelos ACTIVOS por defecto (todos se siguen calculando). ``calcular_escenarios`` usa esos activos si no se pasa
+  ``modelos_activos``. Intensivos en capital: capex inicial del DCF normalizado si supera en > 40 % el promedio de 3 anios.
+* Filtro de outliers: primero +-80 % de la MEDIANA de los modelos validos activos (>= 4 modelos), luego IQR (valla extrema si procede).
+* Modelos nuevos: ``ev_fcf``, ``p_s``, ``p_ffo`` (FFO = neto + D&A, aproximacion), ``exceso_retorno`` (ingreso residual con
+  desvanecimiento del ROE hacia ke).
+
 Limitaciones (visibles en la UI): muy sensible a WACC y g∞; el valor terminal domina los DCF; datos TTM de SEC EDGAR con
 rezago; no aplica bien a bancos/aseguradoras (EBITDA/FCF), ciclicas ni empresas sin beneficios; el techo de crecimiento
 de 42 % y de margen de 55 % del Medio pueden dar valores varias veces el precio en negocios de hipercrecimiento.
@@ -86,12 +103,12 @@ import numpy as np
 import pandas as pd
 
 # --- Constantes documentadas (la UI las lee de aqui; no se hardcodean en otro sitio) ------------------------
-CRECIMIENTO_TERMINAL_DEFECTO = 0.035   # g∞ del escenario Medio (supuesto de escenario fijado por el usuario; antes 2.5 %)
+CRECIMIENTO_TERMINAL_DEFECTO = 0.030   # g∞ del escenario Medio (3.0 %; antes 3.5 %)
 MARGEN_SEGURIDAD_DEFECTO = 0.25
-RF_DEFECTO = 0.0425                    # Rf de respaldo si ^TNX no esta disponible o sale del rango valido (supuesto fijado: 4.25 %)
-ERP_DEFECTO = 0.045                    # prima de riesgo de mercado (supuesto fijado: 4.5 %)
-BETA_DEFECTO, BETA_MIN, BETA_MAX = 1.0, 0.7, 2.0   # betas bajas (defensivas) se acotan: la sensibilidad del DCF al WACC es enorme
-WACC_MIN, WACC_MAX = 0.08, 0.115       # limites del WACC automatico del escenario Medio: [8.0 %, 11.5 %]
+RF_DEFECTO = 0.042                     # Rf de respaldo si ^TNX no esta disponible o sale del rango valido (supuesto fijado: 4.2 %)
+ERP_DEFECTO = 0.0475                   # prima de riesgo de mercado (supuesto fijado por el usuario: 4.75 %)
+BETA_DEFECTO, BETA_MIN, BETA_MAX = 1.0, 0.65, 1.85  # beta DESPUES de Blume acotada a [0.65, 1.85]
+WACC_MIN, WACC_MAX = 0.07, 0.135       # limites del WACC automatico del escenario Medio: [7.0 %, 13.5 %]
 SPREAD_DEUDA_DEFECTO = 0.015           # kd = rf + spread si no hay gasto por intereses fiable
 KD_MIN, KD_MAX = 0.02, 0.12            # rango razonable del costo de deuda implicito (intereses/deuda)
 TASA_IMPOSITIVA_DEFECTO = 0.21         # tasa federal de EE. UU. si no hay tasa efectiva
@@ -107,6 +124,7 @@ GRAHAM_FACTOR = 22.5
 MIN_PUNTOS_MULTIPLO = 3                # instantaneas anuales minimas para fijar un multiplo objetivo historico
 ANIOS_HISTORIA = 5                     # anios de historia (instantaneas k=1..5; 6 puntos anuales incluyendo LTM)
 RANGOS_MULTIPLOS = {"pe": (6.0, 35.0), "ev_ebitda": (4.0, 25.0), "ev_revenue": (0.4, 12.0), "ev_ocf": (4.0, 30.0),
+                    "ev_fcf": (6.0, 45.0), "p_s": (0.4, 20.0), "p_ffo": (6.0, 30.0),
                     "pb": (0.8, 12.0), "p_fcf": (6.0, 40.0)}
 DDM_RENDIMIENTO_MIN = 0.01             # dividendo/precio por debajo: el DDM no es informativo (dividendo simbolico)
 PB_NO_INFORMATIVO = 25.0               # P/B historico mediano por encima: el valor contable no informa (recompras)
@@ -155,13 +173,13 @@ RF_RANGO_PCT = (0.5, 12.0)             # rango valido (en %) de ^TNX; fuera de e
 BLUME_PESO_RAW = 2.0 / 3.0             # beta de Blume: 2/3 * beta_raw + 1/3 (la beta tiende a 1)
 BETA_RAW_MIN, BETA_RAW_MAX = 0.0, 4.0  # solo para descartar datos basura; la suavizacion de Blume ya modera extremos
 WACC_PESIMISTA_SPREAD = 0.02           # WACC Pesimista = WACC Medio vigente + 200 pb ...
-WACC_PESIMISTA_MIN = 0.125             # ... con minimo 12.5 % (estres)
+WACC_PESIMISTA_MIN = 0.11              # ... con minimo 11.0 % (estres): con el Medio hasta 7 % un piso de 12.5 % seria >5 pp; 11 % = Medio tipico 9 % + 2 pp
 N_ANIOS_DCF = 10                       # horizonte explicito del motor DCF principal
 N_ANIOS_DCF_CORTO = 5                  # variante corta (ids dcf_5y_*): mismo motor, valor terminal en el anio 5
 ANIOS_ETAPA1 = 3                       # etapa 1 = anios 1..3 (crecimiento alto); etapa 2 = anios 4..N (decaimiento + margenes)
 FRACCION_CRECIMIENTO = 0.65            # crecimiento de la etapa 1 = 65 % del crecimiento fundamental compuesto
 TOPE_CRECIMIENTO_ETAPA1 = {"medio": 0.42, "pesimista": 0.15}
-G_TERMINAL = {"medio": 0.035, "pesimista": 0.025}          # g∞ por escenario
+G_TERMINAL = {"medio": 0.030, "pesimista": 0.025}          # g∞ por escenario (Medio 3.0 %: dentro de 2.5-3.0 % pedido)
 TOPE_MARGEN = {"medio": 0.55, "pesimista": 0.30}           # tope del margen objetivo (FCF/Ingresos y FCF/EBITDA)
 DIF_MIN_WACC_G_DCF = DIF_MIN_WACC_G    # DCF exige WACC - g∞ >= 2.5 pp (si no, el DCF no aplica con motivo)
 COMPRESION_MULTIPLOS = {"medio": 0.0, "pesimista": -0.15}  # castigo de compresion de multiplos objetivo
@@ -180,17 +198,17 @@ PESO_MULTIPLO_PROPIO = 0.70            # el resto (0.30) es el benchmark sectori
 BENCHMARK_FECHA = "2026-11"
 # APROXIMACION fijada A MANO (no es un dato de mercado en vivo) de medianas sectoriales de largo plazo, fecha BENCHMARK_FECHA.
 BENCHMARK_SECTORIAL: dict[str, dict[str, float]] = {
-    "Technology": {"pe": 26.0, "ev_ebitda": 18.0, "ev_revenue": 6.0, "pb": 7.0, "p_fcf": 28.0, "ev_ocf": 20.0},
-    "Healthcare": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 3.5, "pb": 4.0, "p_fcf": 22.0, "ev_ocf": 15.0},
-    "Financial Services": {"pe": 13.0, "ev_ebitda": 10.0, "ev_revenue": 2.5, "pb": 1.4, "p_fcf": 12.0, "ev_ocf": 10.0},
-    "Consumer Cyclical": {"pe": 21.0, "ev_ebitda": 13.0, "ev_revenue": 1.6, "pb": 4.5, "p_fcf": 22.0, "ev_ocf": 12.0},
-    "Consumer Defensive": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 1.8, "pb": 4.5, "p_fcf": 21.0, "ev_ocf": 14.0},
-    "Energy": {"pe": 12.0, "ev_ebitda": 6.0, "ev_revenue": 1.2, "pb": 1.8, "p_fcf": 11.0, "ev_ocf": 5.5},
-    "Industrials": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 2.2, "pb": 4.0, "p_fcf": 22.0, "ev_ocf": 14.0},
-    "Utilities": {"pe": 18.0, "ev_ebitda": 11.0, "ev_revenue": 2.6, "pb": 1.9, "p_fcf": 25.0, "ev_ocf": 8.0},
-    "Real Estate": {"pe": 30.0, "ev_ebitda": 17.0, "ev_revenue": 7.0, "pb": 1.8, "p_fcf": 20.0, "ev_ocf": 15.0},
-    "Basic Materials": {"pe": 16.0, "ev_ebitda": 9.0, "ev_revenue": 1.6, "pb": 2.0, "p_fcf": 16.0, "ev_ocf": 8.0},
-    "Communication Services": {"pe": 19.0, "ev_ebitda": 11.0, "ev_revenue": 2.8, "pb": 3.0, "p_fcf": 17.0, "ev_ocf": 10.0},
+    "Technology": {"pe": 26.0, "ev_ebitda": 18.0, "ev_revenue": 6.0, "pb": 7.0, "p_fcf": 28.0, "ev_ocf": 20.0, "ev_fcf": 26.0, "p_s": 6.0},
+    "Healthcare": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 3.5, "pb": 4.0, "p_fcf": 22.0, "ev_ocf": 15.0, "ev_fcf": 20.0, "p_s": 3.5},
+    "Financial Services": {"pe": 13.0, "ev_ebitda": 10.0, "ev_revenue": 2.5, "pb": 1.4, "p_fcf": 12.0, "ev_ocf": 10.0, "ev_fcf": 12.0, "p_s": 2.5},
+    "Consumer Cyclical": {"pe": 21.0, "ev_ebitda": 13.0, "ev_revenue": 1.6, "pb": 4.5, "p_fcf": 22.0, "ev_ocf": 12.0, "ev_fcf": 18.0, "p_s": 1.5},
+    "Consumer Defensive": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 1.8, "pb": 4.5, "p_fcf": 21.0, "ev_ocf": 14.0, "ev_fcf": 20.0, "p_s": 1.7},
+    "Energy": {"pe": 12.0, "ev_ebitda": 6.0, "ev_revenue": 1.2, "pb": 1.8, "p_fcf": 11.0, "ev_ocf": 5.5, "ev_fcf": 9.0, "p_s": 1.2},
+    "Industrials": {"pe": 21.0, "ev_ebitda": 14.0, "ev_revenue": 2.2, "pb": 4.0, "p_fcf": 22.0, "ev_ocf": 14.0, "ev_fcf": 20.0, "p_s": 2.0},
+    "Utilities": {"pe": 18.0, "ev_ebitda": 11.0, "ev_revenue": 2.6, "pb": 1.9, "p_fcf": 25.0, "ev_ocf": 8.0, "ev_fcf": 25.0, "p_s": 2.4},
+    "Real Estate": {"pe": 30.0, "ev_ebitda": 17.0, "ev_revenue": 7.0, "pb": 1.8, "p_fcf": 20.0, "ev_ocf": 15.0, "ev_fcf": 22.0, "p_s": 7.0, "p_ffo": 16.0},
+    "Basic Materials": {"pe": 16.0, "ev_ebitda": 9.0, "ev_revenue": 1.6, "pb": 2.0, "p_fcf": 16.0, "ev_ocf": 8.0, "ev_fcf": 14.0, "p_s": 1.5},
+    "Communication Services": {"pe": 19.0, "ev_ebitda": 11.0, "ev_revenue": 2.8, "pb": 3.0, "p_fcf": 17.0, "ev_ocf": 10.0, "ev_fcf": 16.0, "p_s": 2.8},
 }
 # Ponderacion DINAMICA de familias: w_f proporcional a min(n_f, N_CAP_FAMILIA)^EXP (n_f = modelos usados tras el IQR).
 # Con EXP = 0.5 una familia de 1 modelo pesa ~0.4x una de 6 (en vez de igual) y 6 DCF correlacionados no dominan como en
@@ -203,6 +221,31 @@ PESO_FAMILIA_MIN = 0.10
 PE_FWD_R_INICIO = 0.55
 PE_FWD_R_TOTAL = 0.35
 SESIONES_52S = 252
+# --- DCF con multiplo de salida (Exit Multiple) ---------------------------------------------------------------------------
+# TV = metrica_N x multiplo de salida, descontado al FINAL del anio N: (1+WACC)^-N. Con flujos a mitad de anio el TV de Gordon se
+# descuenta en N-0.5 (la perpetuidad llega a mitad de cada anio); un multiplo de salida, en cambio, valora la empresa como si se
+# VENDIERA en N (precio de mercado a esa fecha) y no hay medio anio de espera: por eso DF = (1+WACC)^-N (practica estandar).
+EXIT_EV_EBITDA_RANGO = (8.0, 28.0)       # acotacion del EV/EBITDA de salida
+EXIT_EV_REVENUE_RANGO = (0.5, 15.0)      # acotacion del EV/Ingresos de salida (los margenes altos admiten multiplos altos)
+EXIT_PESO_MERCADO = 0.5                  # multiplo de salida = 0.5 x multiplo normalizado de empresa/sector + 0.5 x multiplo implicito (Gordon)
+# --- Consenso forward ------------------------------------------------------------------------------------------------------
+CONSENSO_CRECIMIENTO_MIN = -0.30         # el crecimiento de consenso se acota a [-30 %, tope de la etapa 1 del escenario]
+# El Pesimista usa el consenso x FRACCION_CRECIMIENTO (65 %) y el tope de 15 %: conserva su prudencia.
+# --- Exceso de retorno (financieras) --------------------------------------------------------------------------------------
+ER_HORIZONTE = 10                        # anios de desvanecimiento del ROE hacia ke
+ER_PERSISTENCIA = 0.25                   # fraccion del exceso inicial (ROE0 - ke) que persiste al final del horizonte
+ER_ROE_MAX = 0.30                        # tope del ROE inicial
+# --- Enrutador de perfiles --------------------------------------------------------------------------------------------------
+DDM_YIELD_MIN_PERFIL = 0.015             # DDM desactivado por defecto si el dividend yield < 1.5 %
+CAPEX_REV_PESADA = 0.12                  # capex/ingresos >= 12 %: manufactura pesada (no es asset-light)
+PB_ASSET_LIGHT = 7.0                     # P/B > 7x con FCF > 0 (sin manufactura pesada) => asset-light
+CAPEX_SPIKE_X = 1.40                     # capex del ultimo anio > 1.4x el promedio de 3 anios => se normaliza en el DCF
+CAPEX_NORM_ANIOS = 3
+SECTORES_INTENSIVOS = frozenset({"Energy", "Industrials", "Basic Materials"})
+SEMIS_CAPEX_REV_MIN = 0.15               # los semiconductores cuentan como intensivos solo con capex/ingresos >= 15 % (TSM si; NVDA no)
+SECTORES_SIN_REGLA_PB = frozenset({"Consumer Defensive", "Utilities", "Energy", "Basic Materials", "Real Estate", "Industrials"})
+DESVIO_MEDIANA_MAX = 0.80                # excluir modelos a > +-80 % de la mediana de los modelos validos activos
+FILTRO_MEDIANA_MODO = "pooled"           # "pooled" (mediana de todos los modelos) | "familias" (mediana de las medianas por familia)
 # Cache en disco (solo local): version del codigo/esquema de las entradas; subirla invalida las entradas cacheadas
 def _version_codigo(base: str = "fv-esc-1") -> str:
     """Version = base + hash del codigo fuente de este modulo: cualquier cambio del motor/extraccion invalida el cache."""
@@ -244,14 +287,22 @@ MODELOS: tuple[tuple[str, str, str], ...] = (
     ("epv", "EPV (Greenwald)", "Valor"),
     ("graham", "Graham", "Valor"),
     ("lynch", "Lynch (PEG=1)", "Valor"),
-    ("ev_ocf", "EV/OCF", "Múltiplos"),     # nuevo (se agrega al final: los 15 ids anteriores conservan su orden)
+    ("ev_ocf", "EV/OCF", "Múltiplos"),     # (ronda anterior; se agrega al final: los 15 ids anteriores conservan su orden)
+    # --- Ronda de perfiles: ids NUEVOS, siempre al final (los 16 anteriores conservan posicion e id) ---
+    ("dcf_5y_ebitda_exit", "DCF 5 años (EBITDA, múltiplo de salida)", "DCF"),
+    ("dcf_10y_ebitda_exit", "DCF 10 años (EBITDA, múltiplo de salida)", "DCF"),
+    ("dcf_10y_revenue_exit", "DCF 10 años (Ingresos, múltiplo de salida)", "DCF"),
+    ("ev_fcf", "EV/FCF", "Múltiplos"),
+    ("p_s", "P/S (ventas)", "Múltiplos"),
+    ("p_ffo", "P/FFO (REIT)", "Múltiplos"),
+    ("exceso_retorno", "Retorno en exceso (ROE - ke)", "Valor"),
 )
 IDS_MODELOS = tuple(m[0] for m in MODELOS)
 FAMILIAS = ("DCF", "Múltiplos", "Dividendos", "Valor")
 _META = {m[0]: m for m in MODELOS}
 # Modelos basados en EBITDA / FCF / flujos: no aplican a bancos y aseguradoras.
 MODELOS_NO_FINANCIERAS = frozenset(i for i in IDS_MODELOS if i.startswith("dcf_") or i in
-                                   ("ev_ebitda", "ev_revenue", "ev_ocf", "p_fcf", "epv"))
+                                   ("ev_ebitda", "ev_revenue", "ev_ocf", "ev_fcf", "p_fcf", "epv"))
 _RE_FINANCIERA = re.compile(r"bank|insurance|mortgage|capital markets|financial conglomerates|savings|thrift", re.I)
 _RE_CREDITO = re.compile(r"credit services", re.I)   # prestamistas de tarjetas/consumo (COF, AXP, SYF) salvo PROCESADORES_PAGO
 
@@ -341,6 +392,9 @@ class EntradasValoracion:
     fx_par: str | None = None              # p. ej. "EURUSD=X"
     ratio_adr: float | None = None         # acciones ordinarias por unidad cotizada (TSM 5.0); None = 1:1 o sin dato
     fx_historico: bool = False             # True si los multiplos historicos usan el FX diario de cada fecha
+    consenso_ing: list[float] = field(default_factory=list)   # crecimiento de ingresos de consenso: [ano en curso "0y", "+1y"]
+    consenso_ben: list[float] = field(default_factory=list)   # crecimiento de beneficios de consenso: ["0y", "+1y"]
+    dividend_yield: float | None = None    # dividendo anual (12 m, df) / precio
 
     def to_dict(self) -> dict:
         return asdict(self)
@@ -364,6 +418,9 @@ class ParametrosValoracion:
     ev_ebitda_objetivo: float | None = None
     ev_revenue_objetivo: float | None = None
     ev_ocf_objetivo: float | None = None
+    ev_fcf_objetivo: float | None = None
+    p_s_objetivo: float | None = None
+    p_ffo_objetivo: float | None = None
     pb_objetivo: float | None = None
     p_fcf_objetivo: float | None = None
     crecimiento_inicial: float | None = None   # solo DCF de FCF (lo usa ``dcf_inverso``); None -> historico
@@ -482,7 +539,7 @@ def calcular_tasas(e: EntradasValoracion, p: ParametrosValoracion, escenario: st
     beta_raw = _f(e.beta)
     if beta_raw is not None:
         beta_raw = _clip(beta_raw, BETA_RAW_MIN, BETA_RAW_MAX)
-        beta = beta_blume(beta_raw)
+        beta = _clip(beta_blume(beta_raw), BETA_MIN, BETA_MAX)
     else:
         beta = BETA_DEFECTO
     t_raw = _f(e.tasa_impositiva)
@@ -521,6 +578,8 @@ def calcular_tasas(e: EntradasValoracion, p: ParametrosValoracion, escenario: st
     topes_ke, topes_wacc = [], []
     if _f(e.beta) is not None and beta_raw != _f(e.beta):
         topes_ke.append(f"beta {_f(e.beta):.2f} acotada a {beta_raw:.2f} antes de Blume")
+    if beta_raw is not None and beta != beta_blume(beta_raw):
+        topes_ke.append(f"beta de Blume {beta_blume(beta_raw):.2f} acotada a {beta:.2f} (rango [{BETA_MIN:g}, {BETA_MAX:g}])")
     if escenario == "medio" and p.wacc is None and wacc_bruto != wacc_auto:
         topes_wacc.append(f"WACC {wacc_bruto * 100:.2f} % acotado a {wacc_auto * 100:.2f} %")
     if escenario == "pesimista" and wacc == WACC_PESIMISTA_MIN and wacc_medio + WACC_PESIMISTA_SPREAD < WACC_PESIMISTA_MIN:
@@ -869,10 +928,83 @@ def _motivo_dif_tasas(tasa: float, g: float, nombre: str) -> str | None:
     return None
 
 
+def _consenso_lista(e: EntradasValoracion, base: str, escenario: str) -> list[float] | None:
+    """Crecimiento de consenso [1er anio, 2o anio] para la base del DCF (ingresos: ``consenso_ing``; FCF/EBITDA: crecimiento de
+    beneficios ``consenso_ben``). Acotado a [CONSENSO_CRECIMIENTO_MIN, tope de la etapa 1 del escenario] (42 % Medio / 15 %
+    Pesimista: se mantienen los topes de cordura). El Pesimista usa consenso x 65 % (``FRACCION_CRECIMIENTO``)."""
+    cs = [c for c in (_f(x) for x in (e.consenso_ing if base == "revenue" else e.consenso_ben) or []) if c is not None]
+    if not cs:
+        return None
+    fac = FRACCION_CRECIMIENTO if escenario == "pesimista" else 1.0
+    tope = TOPE_CRECIMIENTO_ETAPA1[escenario]
+    return [_clip(c * fac, CONSENSO_CRECIMIENTO_MIN, tope) for c in cs[:2]]
+
+
+def _trayectoria_consenso(cs: list[float], g_inf: float, n: int) -> list[float]:
+    """Crecimiento anual t=1..n: los anios con consenso usan ``cs``; luego CONVERGENCIA LINEAL suave hasta g∞ en el anio n."""
+    out = list(cs[:n])
+    k, ult = len(out), out[-1]
+    for t in range(k + 1, n + 1):
+        out.append(ult + (g_inf - ult) * (t - k) / (n - k))
+    return out
+
+
+def _es_intensivo(e: EntradasValoracion) -> bool:
+    """Intensivo en capital / ciclico: sector Energy/Industrials/Basic Materials, o semiconductores con capex/ingresos >= 15 %."""
+    sec, ind = e.sector or "", e.industria or ""
+    if sec in SECTORES_INTENSIVOS:
+        return True
+    cx, rev = _f(e.capex_ltm), _f(e.ingresos_ltm)
+    return bool(re.search(r"semiconductor", ind, re.I) and cx is not None and rev and rev > 0 and cx / rev >= SEMIS_CAPEX_REV_MIN)
+
+
+def _capex_normalizado(e: EntradasValoracion) -> dict | None:
+    """Normalizacion del capex inicial del DCF en intensivos en capital: si el capex del ultimo anio supera en > 40 %
+    (``CAPEX_SPIKE_X``) el promedio de los ultimos 3 anios, el capex base pasa a ese promedio (el exceso es expansion ciclica,
+    no recurrente). Solo DCF; P/FCF y EV/OCF usan el dato reportado."""
+    if not _es_intensivo(e):
+        return None
+    h = [abs(x) for x in (e.hist_capex or []) if x is not None]
+    cx = _f(e.capex_ltm)
+    if cx is None or len(h) < CAPEX_NORM_ANIOS:
+        return None
+    prom = float(np.mean(h[-CAPEX_NORM_ANIOS:]))
+    if prom > 0 and cx > CAPEX_SPIKE_X * prom:
+        return {"capex_norm": prom, "exceso": cx - prom}
+    return None
+
+
+def _multiplo_salida(clave: str, e: EntradasValoracion, p: ParametrosValoracion, escenario: str, tasas: dict,
+                     razon_terminal: float) -> tuple[float, dict]:
+    """Multiplo de salida normalizado. ``clave``: "ev_ebitda" | "ev_revenue". Regla (explicita):
+    M = clip(0.5 * M_norm + 0.5 * M_impl, rango) con
+    * M_norm = multiplo objetivo de empresa/sector (mediana recortada propia mezclada con el benchmark sectorial, con la
+      compresion del escenario; o el fijado por el usuario); si no hay historia, el benchmark sectorial; si tampoco, solo M_impl;
+    * M_impl = razon_terminal * (1+g)/(WACC-g): el multiplo que implica la perpetuidad de Gordon con la conversion FCFF/EBITDA
+      (o margen FCF/Ingresos) del anio terminal. Asi un margen/conversion alto admite un multiplo mayor y un g/WACC bajos lo reducen.
+    Rangos: EV/EBITDA [8x, 28x]; EV/Ingresos [0.5x, 15x]."""
+    wacc, g = tasas["wacc"], tasas["g"]
+    m_impl = razon_terminal * (1.0 + g) / (wacc - g)
+    mo = multiplo_objetivo(clave, e, p, escenario)
+    m_norm = mo["valor"]
+    if m_norm is None:
+        bm = (BENCHMARK_SECTORIAL.get(e.sector or "") or {}).get(clave)
+        m_norm = bm * (1.0 + COMPRESION_MULTIPLOS[escenario]) if bm else None
+    m = EXIT_PESO_MERCADO * m_norm + (1.0 - EXIT_PESO_MERCADO) * m_impl if m_norm is not None else m_impl
+    lo, hi = EXIT_EV_EBITDA_RANGO if clave == "ev_ebitda" else EXIT_EV_REVENUE_RANGO
+    return _clip(m, lo, hi), {"m_norm": m_norm, "m_impl": m_impl, "m_bruto": m, "rango": (lo, hi)}
+
+
 def _modelo_dcf(id_: str, base: str, n: int, e: EntradasValoracion, p: ParametrosValoracion, tasas: dict,
-                escenario: str = "medio") -> dict:
+                escenario: str = "medio", exit_: bool = False) -> dict:
     """DCF explicito de ``n`` anios (10; 5 en la variante corta) en 2 etapas con mitad de anio. Ver el docstring del
-    modulo. ``base``: "fcf" | "ebitda" | "revenue"."""
+    modulo. ``base``: "fcf" | "ebitda" | "revenue". ``exit_``: el valor terminal es ``metrica_N x multiplo de salida`` (ver
+    ``_multiplo_salida``) descontado al FINAL del anio N (venta en N); si no, Gordon descontado en N-0.5.
+
+    Crecimiento: con consenso (``_consenso_lista``) los anios 1-2 usan el consenso y luego converge linealmente a g∞; sin
+    consenso, la etapa 1 fundamental (65 % del crecimiento fundamental). Capex: la base FCF y el margen FCF/Ingresos ya son NETOS
+    de capex (no se vuelve a restar); el DCF por EBITDA SI resta el capex (una vez) en su flujo estructural. En intensivos en
+    capital con pico de capex, el capex inicial se normaliza (``_capex_normalizado``)."""
     wacc, g = tasas["wacc"], tasas["g"]
     acc, motivo = _acciones(e)
     if motivo:
@@ -902,8 +1034,13 @@ def _modelo_dcf(id_: str, base: str, n: int, e: EntradasValoracion, p: Parametro
         if f0 <= 0:
             return _res(id_, motivo="FCF normalizado negativo o cero")
         f0 += _ajuste_fcff(e, t)   # FCFE -> FCFF: se suman los intereses despues de impuestos (la deuda se resta aparte)
+        cn = None if ciclico else _capex_normalizado(e)
+        if cn:                       # el FCF ya es neto de capex: se suma de vuelta solo el EXCESO sobre el capex normalizado
+            f0 += cn["exceso"]
+            topes.append(f"capex normalizado al promedio de {CAPEX_NORM_ANIOS} años ({cn['capex_norm']:,.0f}); exceso {cn['exceso']:,.0f} no recurrente")
+        cons = None if (ciclico or fijo is not None) else _consenso_lista(e, base, escenario)
         flujos, f = [], f0
-        for gt in _trayectoria(r["g1"], g, n):
+        for gt in (_trayectoria_consenso(cons, g, n) if cons else _trayectoria(r["g1"], g, n)):
             f *= 1 + gt
             flujos.append(f)
     elif base == "ebitda":
@@ -914,6 +1051,10 @@ def _modelo_dcf(id_: str, base: str, n: int, e: EntradasValoracion, p: Parametro
             return _res(id_, motivo="EBITDA LTM negativo o cero")
         if da is None or capex is None:
             return _res(id_, motivo="D&A o CapEx no disponibles")
+        cn = _capex_normalizado(e)
+        if cn:
+            capex = cn["capex_norm"]
+            topes.append(f"capex normalizado al promedio de {CAPEX_NORM_ANIOS} años ({capex:,.0f})")
         da_r, cx_r = _clip(da / eb_ltm, 0.0, 1.0), max(capex, 0.0) / eb_ltm
         nwc = _f(e.nwc_operativo)
         nwc_r = _clip(nwc / eb_ltm, NWC_RATIO_MIN, NWC_RATIO_MAX) if nwc is not None else 0.0
@@ -926,8 +1067,9 @@ def _modelo_dcf(id_: str, base: str, n: int, e: EntradasValoracion, p: Parametro
         if c_obj["tope_activo"]:
             topes.append(f"conversión FCF/EBITDA objetivo topada a {c_obj['objetivo'] * 100:.0f} % "
                          f"(tope de margen {TOPE_MARGEN[escenario] * 100:.0f} % de ingresos)")
+        cons = None if ciclico else _consenso_lista(e, base, escenario)
         flujos, prev = [], eb0
-        for i, gt in enumerate(_trayectoria(r["g1"], g, n), 1):
+        for i, gt in enumerate(_trayectoria_consenso(cons, g, n) if cons else _trayectoria(r["g1"], g, n), 1):
             eb = prev * (1 + gt)
             estructural = eb * (1 - t) + da_r * eb * t - cx_r * eb - nwc_r * (eb - prev)
             w = 0.0 if i <= ANIOS_ETAPA1 else (i - ANIOS_ETAPA1) / (n - ANIOS_ETAPA1)
@@ -935,6 +1077,7 @@ def _modelo_dcf(id_: str, base: str, n: int, e: EntradasValoracion, p: Parametro
             prev = eb
         if flujos[-1] <= 0:
             return _res(id_, motivo="flujo terminal negativo (CapEx/impuestos superan el EBITDA)")
+        metrica_n, razon_n, clave_exit = prev, flujos[-1] / prev, "ev_ebitda"
     else:  # revenue
         rev_ltm = _f(e.ingresos_ltm)
         if rev_ltm is None or rev_ltm <= 0:
@@ -951,17 +1094,35 @@ def _modelo_dcf(id_: str, base: str, n: int, e: EntradasValoracion, p: Parametro
         if md["tope_activo"]:
             topes.append(f"margen FCF objetivo: mediana histórica {md['mediano'] * 100:.1f} % topada a "
                          f"{TOPE_MARGEN[escenario] * 100:.0f} %")
+        cn = None if ciclico else _capex_normalizado(e)
+        if cn:                       # margen FCF/Ingresos neto de capex: se suma el exceso de capex no recurrente
+            m_act += cn["exceso"] / rev_ltm
+            topes.append(f"capex normalizado al promedio de {CAPEX_NORM_ANIOS} años: margen FCF actual +{cn['exceso'] / rev_ltm * 100:.1f} pp")
+        cons = None if ciclico else _consenso_lista(e, base, escenario)
         flujos, rev = [], rev0
-        for i, gt in enumerate(_trayectoria(r["g1"], g, n), 1):
+        for i, gt in enumerate(_trayectoria_consenso(cons, g, n) if cons else _trayectoria(r["g1"], g, n), 1):
             rev *= 1 + gt
             flujos.append(rev * _convergencia(m_act, m_obj, i, n))
         if flujos[-1] <= 0:
             return _res(id_, motivo="flujo terminal negativo")
+        metrica_n, razon_n, clave_exit = rev, flujos[-1] / rev, "ev_revenue"
     if r["tope"]:
         topes.append(r["tope"])
+    g1_usado = cons[0] if (cons and not ciclico) else r["g1"]
+    nota = r["nota"] if not (cons and not ciclico) else (f"consenso {', '.join(f'{c * 100:.1f} %' for c in cons)} y convergencia "
+                                                       f"lineal a g∞ {g * 100:.1f} %")
+    if exit_:
+        if base == "fcf":
+            return _res(id_, motivo="el multiplo de salida solo existe para EBITDA e ingresos")
+        m_exit, det = _multiplo_salida(clave_exit, e, p, escenario, tasas, razon_n)
+        vp = sum(f_ / (1.0 + wacc) ** (t_ - 0.5) for t_, f_ in enumerate(flujos, 1))
+        vt = metrica_n * m_exit / (1.0 + wacc) ** n          # el TV por multiplo se descuenta al FINAL del anio N
+        valor = (vp + vt + neto) / acc  # type: ignore[operator]
+        return _res(id_, valor, wacc=wacc, g=g, g1=g1_usado, horizonte=n, ciclico=ciclico, topes=topes,
+                    crecimiento_nota=nota, multiplo_salida=m_exit, multiplo_salida_detalle=det, consenso=cons)
     valor = (_valor_flujos(flujos, wacc, g) + neto) / acc  # type: ignore[operator]
-    return _res(id_, valor, wacc=wacc, g=g, g1=r["g1"], horizonte=n, ciclico=ciclico, topes=topes,
-                crecimiento_nota=r["nota"])
+    return _res(id_, valor, wacc=wacc, g=g, g1=g1_usado, horizonte=n, ciclico=ciclico, topes=topes,
+                crecimiento_nota=nota, consenso=cons)
 
 
 def _motivo_inconsistente(e: EntradasValoracion, *campos: str) -> str | None:
@@ -969,6 +1130,15 @@ def _motivo_inconsistente(e: EntradasValoracion, *campos: str) -> str | None:
     return f"dato por acción inconsistente ({', '.join(mal)} no cuadra con el precio: ¿otra clase de acciones?)" if mal \
         else None
 
+
+
+def _ffo(e: EntradasValoracion, acc: float | None = None) -> float | None:
+    """FFO LTM aproximado = beneficio neto + D&A. APROXIMACION: no ajusta ganancias/perdidas por venta de inmuebles ni deterioros
+    (el FFO NAREIT si lo hace). Sin beneficio neto XBRL se usa EPS x acciones."""
+    neto, da = _f(e.neto_ltm), _f(e.da_ltm)
+    if neto is None and _f(e.eps_ltm) is not None and acc:
+        neto = float(e.eps_ltm) * acc
+    return neto + da if neto is not None and da is not None else None
 
 
 def _peso_forward(eps: float | None, ef: float | None) -> float:
@@ -1034,9 +1204,28 @@ def _modelo_multiplo(id_: str, clave: str, e: EntradasValoracion, p: ParametrosV
         if fcf <= 0:
             return _res(id_, motivo="FCF LTM negativo o cero")
         return _res(id_, fcf / acc * m, **extra)  # type: ignore[operator]
+    if clave == "p_s":
+        rev = _f(e.ingresos_ltm)
+        if rev is None or rev <= 0:
+            return _res(id_, motivo="ingresos no disponibles")
+        return _res(id_, rev / acc * m, **extra)  # type: ignore[operator]
+    if clave == "p_ffo":
+        ffo = _ffo(e, acc)
+        if ffo is None:
+            return _res(id_, motivo="FFO no disponible (beneficio neto + D&A)")
+        if ffo <= 0:
+            return _res(id_, motivo="FFO LTM negativo o cero")
+        return _res(id_, ffo / acc * m, **extra)  # type: ignore[operator]
     neto, motivo = _neto(e)
     if motivo:
         return _res(id_, motivo=motivo)
+    if clave == "ev_fcf":
+        fcf = _f(e.fcf_ltm)
+        if fcf is None:
+            return _res(id_, motivo="FCF no disponible")
+        if fcf <= 0:
+            return _res(id_, motivo="FCF LTM negativo o cero")
+        return _res(id_, (fcf * m + neto) / acc, **extra)  # type: ignore[operator]
     if clave == "ev_ebitda":
         eb = _f(e.ebitda_ltm)
         if eb is None:
@@ -1167,6 +1356,40 @@ def _modelo_lynch(e: EntradasValoracion, escenario: str = "medio") -> dict:
 
 
 
+def _modelo_exceso_retorno(e: EntradasValoracion, p: ParametrosValoracion, tasas: dict) -> dict:
+    """Retorno en exceso (ingreso residual) con desvanecimiento hacia ke.
+
+    ``V0 = BV0 + sum_{t=1..H} (ROE_t - ke) * BV_{t-1} / (1+ke)^t + TV``; ROE_0 = EPS/BVPS (acotado a [0, 30 %]); ROE_t se
+    desvanece linealmente de ROE_0 a ``ROE_H = ke + 0.25 * (ROE_0 - ke)`` (persiste el 25 % del exceso inicial) en H = 10 anios;
+    ``BV_t = BV_{t-1} * (1 + (1 - payout) * ROE_t)`` con payout = dividendo/EPS (0-1); ``TV = (ROE_H - ke) * BV_H / ke / (1+ke)^H``
+    (ingreso residual constante tras H, sin crecimiento). ke = el del escenario (el Pesimista usa el suyo)."""
+    inc = _motivo_inconsistente(e, "eps_ltm", "bvps")
+    if inc:
+        return _res("exceso_retorno", motivo=inc)
+    bv, eps = _f(e.bvps), _f(e.eps_ltm)
+    if bv is None:
+        return _res("exceso_retorno", motivo="valor contable por accion no disponible")
+    if bv <= 0:
+        return _res("exceso_retorno", motivo="valor contable negativo o cero")
+    if eps is None:
+        return _res("exceso_retorno", motivo="EPS no disponible")
+    ke = tasas["ke"]
+    if ke <= 0:
+        return _res("exceso_retorno", motivo="ke no positivo")
+    roe0 = _clip(eps / bv, 0.0, ER_ROE_MAX)
+    d0 = _f(e.dividendo_anual)
+    payout = _clip(d0 / eps, 0.0, 1.0) if d0 is not None and eps > 0 else 0.0
+    roe_h = ke + ER_PERSISTENCIA * (roe0 - ke)
+    bvt, vp = bv, 0.0
+    for t in range(1, ER_HORIZONTE + 1):
+        roe_t = roe0 + (roe_h - roe0) * t / ER_HORIZONTE
+        vp += (roe_t - ke) * bvt / (1.0 + ke) ** t
+        bvt *= 1.0 + (1.0 - payout) * roe_t
+    vp += (roe_h - ke) * bvt / ke / (1.0 + ke) ** ER_HORIZONTE
+    topes = [f"ROE inicial topado a {ER_ROE_MAX * 100:.0f} %"] if eps / bv > ER_ROE_MAX else []
+    return _res("exceso_retorno", bv + vp, ke=ke, roe=roe0, payout=payout, topes=topes)
+
+
 def calcular_modelos(entradas: Any, params: Any = None, escenario: str = "medio") -> list[dict]:
     """Los 15 modelos (en el orden de ``MODELOS``) del ``escenario`` ("medio" por defecto o "pesimista"). Funcion pura;
     nunca lanza por datos faltantes.
@@ -1186,10 +1409,12 @@ def calcular_modelos(entradas: Any, params: Any = None, escenario: str = "medio"
             with warnings.catch_warnings():
                 warnings.simplefilter("ignore")
                 if id_.startswith("dcf_"):
-                    _, anios, base = id_.split("_")
-                    r = _modelo_dcf(id_, base, HORIZONTES[anios], e, p, tasas, escenario)
-                elif id_ in ("pe", "ev_ebitda", "ev_revenue", "ev_ocf", "pb", "p_fcf"):
+                    partes = id_.split("_")      # dcf_<5y|10y>_<fcf|ebitda|revenue>[_exit]
+                    r = _modelo_dcf(id_, partes[2], HORIZONTES[partes[1]], e, p, tasas, escenario, partes[-1] == "exit")
+                elif id_ in ("pe", "ev_ebitda", "ev_revenue", "ev_ocf", "ev_fcf", "p_s", "p_ffo", "pb", "p_fcf"):
                     r = _modelo_multiplo(id_, id_, e, p, escenario)
+                elif id_ == "exceso_retorno":
+                    r = _modelo_exceso_retorno(e, p, tasas)
                 elif id_ == "ddm":
                     r = _modelo_ddm(e, p, tasas)
                 elif id_ == "epv":
@@ -1269,29 +1494,41 @@ def agregar_valor_justo(resultados_modelos: list[dict], modelos_activos: list[st
             desactivados.append(r["id"])
     outliers: list[str] = []
     valla = None
-    usados = dict(validos)
-    if len(validos) >= MIN_MODELOS_IQR:
-        vals = np.array(list(validos.values()), dtype=float)
+    fuera_mediana: list[str] = []
+    if DESVIO_MEDIANA_MAX is not None and len(validos) >= MIN_MODELOS_IQR:
+        med0 = float(np.median(list(validos.values())))
+        if FILTRO_MEDIANA_MODO == "familias":
+            _por = {}
+            for r_ in resultados:
+                if r_["id"] in validos:
+                    _por.setdefault(GRUPOS_FAMILIA.get(r_.get("familia"), r_.get("familia")), []).append(validos[r_["id"]])
+            med0 = float(np.median([float(np.median(v_)) for v_ in _por.values()]))
+        fuera_mediana = [k for k, v in validos.items() if abs(v / med0 - 1.0) > DESVIO_MEDIANA_MAX]
+    base_iqr = {k: v for k, v in validos.items() if k not in fuera_mediana}
+    usados = dict(base_iqr)
+    if len(base_iqr) >= MIN_MODELOS_IQR:
+        vals = np.array(list(base_iqr.values()), dtype=float)
         q1, q3 = np.percentile(vals, [25, 75])
         fam_de = {r["id"]: r.get("familia") for r in resultados}
 
         def fuera(k_iqr):
             ancho = max(k_iqr * (q3 - q1), IQR_PISO_REL * float(np.median(vals)))
-            return [k for k, v in validos.items() if v < q1 - ancho or v > q3 + ancho]
+            return [k for k, v in base_iqr.items() if v < q1 - ancho or v > q3 + ancho]
         outliers = fuera(IQR_K)
         g_ = lambda k: GRUPOS_FAMILIA.get(fam_de.get(k), fam_de.get(k))  # noqa: E731
         n_fam, x_fam = {}, {}
-        for k in validos:
+        for k in base_iqr:
             n_fam[g_(k)] = n_fam.get(g_(k), 0) + 1
         for k in outliers:
             x_fam[g_(k)] = x_fam.get(g_(k), 0) + 1
         valla = IQR_K
-        if len(outliers) >= 2 and (len(outliers) > MAX_FRAC_OUTLIERS * len(validos)
+        if len(outliers) >= 2 and (len(outliers) > MAX_FRAC_OUTLIERS * len(base_iqr)
                                    or any(f_ is not None and n_fam[f_] >= 3 and n >= MAX_FRAC_FAMILIA * n_fam[f_]
                                           for f_, n in x_fam.items())):
             valla = IQR_K_EXTREMO                   # distribucion sesgada/bimodal: solo se excluyen los far-out
             outliers = fuera(IQR_K_EXTREMO)
-        usados = {k: v for k, v in validos.items() if k not in outliers}
+        usados = {k: v for k, v in base_iqr.items() if k not in outliers}
+    outliers = fuera_mediana + outliers          # modelos_outlier = union (primero +-80 % de la mediana, luego IQR)
     fam_de = {r["id"]: r.get("familia") for r in resultados}
     familias = [] if any(fam_de.get(k) is None for k in usados) else sorted({GRUPOS_FAMILIA.get(fam_de[k], fam_de[k]) for k in usados},
                                                                            key=lambda x: (GRUPOS + (x,)).index(x))
@@ -1302,7 +1539,8 @@ def agregar_valor_justo(resultados_modelos: list[dict], modelos_activos: list[st
     base = {"fair_value": None, "upside_pct": None, "margin_of_safety_price": None, "incertidumbre": "Alta",
             "cv": None, "cv_prefiltro": cv_pre, "n_validos": len(validos), "n_usados": len(usados),
             "modelos_usados": list(usados), "familias_usadas": familias,
-            "modelos_outlier": outliers, "valla_iqr_k": valla, "modelos_desactivados": desactivados,
+            "modelos_outlier": outliers, "modelos_outlier_mediana": fuera_mediana, "valla_iqr_k": valla,
+            "modelos_desactivados": desactivados,
             "modelos_no_aplicables": no_aplicables, "margen_seguridad": margen_seguridad,
             "precio_actual": _f(precio_actual), "motivo": None, "rango": None, "metodo": None,
             "promedio_simple": None, "mediana": None, "submedias": {}, "pesos_familias": {}, "n_por_familia": {},
@@ -1367,7 +1605,7 @@ def complementarias(agregado: dict, modelos: list[dict] | None = None) -> dict |
 
 
 def _valor_dcf(e: EntradasValoracion, p: ParametrosValoracion, id_: str) -> float | None:
-    _, anios, base = id_.split("_")
+    _, anios, base = id_.split("_")[:3]
     r = _modelo_dcf(id_, base, HORIZONTES[anios], e, p, calcular_tasas(e, p, "medio"), "medio")
     return r["precio_estimado"] if r["aplicable"] else None
 
@@ -1437,6 +1675,87 @@ AVISO_ESCENARIOS = ("Los escenarios Medio y Pesimista son SUPUESTOS DE ESCENARIO
                     "compresión de múltiplos fijados de antemano), no predicciones. Solo existen estos dos.")
 
 
+PERFILES = {"pre_rentable": "Pre-rentable", "financiero": "Financiero", "reit": "REIT", "intensivo_capital": "Intensivo en capital",
+            "tech_asset_light": "Tech / asset-light", "general": "General"}
+_RE_ASSET_LIGHT = re.compile(r"software|internet|information technology|interactive media|entertainment", re.I)
+
+
+def perfil_valoracion(entradas: Any) -> dict:
+    """Enrutador por sector/industria/metricas. Todos los modelos se siguen CALCULANDO y mostrando; el perfil solo decide cuales
+    entran ACTIVOS por defecto. Devuelve ``{"id", "nombre", "descripcion", "modelos_por_defecto", "desactivados_por_defecto"
+    ({id: motivo}), "reglas_aplicadas" ([str])}``.
+
+    Orden de clasificacion: pre-rentable (EPS <= 0 y FCF <= 0) > financiero (``es_financiera``) > REIT (sector Real Estate) >
+    intensivo en capital (``_es_intensivo``) > Tech/asset-light (sector Technology/Communication Services, industria
+    Software/Internet/Media, o P/B > 7x con FCF > 0 en sectores sin regla de P/B; sin manufactura pesada: capex/ingresos < 12 %) >
+    general. Reglas globales: DDM desactivado si el dividend yield < 1.5 %; p_ffo solo en REIT; exceso_retorno solo en financieras;
+    p_s solo en pre-rentables."""
+    e = _como_entradas(entradas)
+    sec, ind = e.sector or "", e.industria or ""
+    eps, fcf = _f(e.eps_ltm), _f(e.fcf_ltm)
+    cx, rev, px, bv = _f(e.capex_ltm), _f(e.ingresos_ltm), _f(e.precio), _f(e.bvps)
+    pesada = bool(cx is not None and rev and rev > 0 and cx / rev >= CAPEX_REV_PESADA)
+    pb = px / bv if px and bv and bv > 0 else None
+    reglas: list[str] = []
+    off: dict[str, str] = {}
+
+    def apagar(ids, motivo):
+        for i in ids:
+            off.setdefault(i, motivo)
+    if eps is not None and fcf is not None and eps <= 0 and fcf <= 0:
+        pid = "pre_rentable"
+        reglas.append("EPS <= 0 y FCF <= 0: solo multiplos de ingresos")
+        apagar([i for i in IDS_MODELOS if i not in ("ev_revenue", "p_s")], "perfil pre-rentable: sin ganancias ni flujo se valora solo por ventas")
+    elif es_financiera(sec, ind, e.ticker):
+        pid = "financiero"
+        reglas.append("banco/aseguradora: retorno en exceso, P/B, P/E forward y DDM")
+        apagar([i for i in IDS_MODELOS if i not in ("exceso_retorno", "pb", "pe", "ddm")],
+               "perfil financiero: EBITDA/FCF no son significativos; se usa retorno en exceso, P/B, P/E y DDM")
+    elif sec == "Real Estate":
+        pid = "reit"
+        reglas.append("REIT: P/FFO (beneficio neto + D&A, aproximacion), DDM, EV/EBITDA y P/B; sin P/E GAAP, Graham ni DCF/multiplos de flujo")
+        apagar(["pe"], "perfil REIT: el EPS GAAP incluye la depreciacion inmobiliaria; se usa P/FFO")
+        apagar(["graham"], "perfil REIT: el valor contable historico no refleja el valor de los inmuebles")
+        apagar([i for i in IDS_MODELOS if i not in ("p_ffo", "ddm", "ev_ebitda", "pb")],
+               "perfil REIT: se valora por P/FFO, dividendos, EV/EBITDA y P/B (el FCF resta adquisiciones de inmuebles y los "
+               "multiplos de ingresos/OCF/DCF no son comparables entre REITs apalancados)")
+    elif _es_intensivo(e):
+        pid = "intensivo_capital"
+        reglas.append("intensivo en capital/ciclico: capex inicial del DCF normalizado si supera en > 40 % el promedio de 3 anios")
+        cn = _capex_normalizado(e)
+        if cn:
+            reglas.append(f"capex normalizado: {cn['capex_norm']:,.0f} (exceso {cn['exceso']:,.0f} tratado como expansion ciclica)")
+    elif not pesada and (sec in ("Technology", "Communication Services") or _RE_ASSET_LIGHT.search(ind)
+                         or (pb is not None and pb > PB_ASSET_LIGHT and fcf is not None and fcf > 0
+                             and sec not in SECTORES_SIN_REGLA_PB)):
+        pid = "tech_asset_light"
+        reglas.append("asset-light/tech/software/media: Graham y P/B desactivados; DCF (perpetuidad y salida), P/E forward, EV/FCF y EV/EBITDA")
+        apagar(["graham", "pb"], "perfil asset-light: el valor contable no captura intangibles ni recompras")
+    else:
+        pid = "general"
+    if pid != "reit":
+        apagar(["p_ffo"], "P/FFO es solo para REIT")
+    if pid != "financiero":
+        apagar(["exceso_retorno"], "retorno en exceso es para bancos y aseguradoras")
+    if pid != "pre_rentable":
+        apagar(["p_s"], "P/S solo para empresas pre-rentables (los multiplos de ingresos EV/Ingresos ya cubren el resto)")
+    yld = _f(e.dividend_yield)
+    if yld is None and _f(e.dividendo_anual) is not None and px:
+        yld = float(e.dividendo_anual) / px
+    if yld is not None and yld < DDM_YIELD_MIN_PERFIL and "ddm" not in off:
+        off["ddm"] = f"dividend yield {yld * 100:.2f} % < {DDM_YIELD_MIN_PERFIL * 100:.1f} %: el DDM no es informativo"
+        reglas.append(f"DDM desactivado (dividend yield {yld * 100:.2f} % < {DDM_YIELD_MIN_PERFIL * 100:.1f} %)")
+    descr = {"pre_rentable": "Sin ganancias ni flujo de caja: solo multiplos de ingresos.",
+             "financiero": "Banco/aseguradora: retorno en exceso, P/B, P/E y dividendos.",
+             "reit": "REIT: P/FFO, dividendos, EV/EBITDA y P/B.",
+             "intensivo_capital": "Capital intensivo o ciclico: todos los modelos, con capex inicial normalizado en el DCF.",
+             "tech_asset_light": "Tecnologia/software/medios: DCF, P/E forward, EV/FCF y EV/EBITDA; sin Graham ni P/B.",
+             "general": "Perfil general: todos los modelos aplicables."}[pid]
+    return {"id": pid, "nombre": PERFILES[pid], "descripcion": descr,
+            "modelos_por_defecto": [i for i in IDS_MODELOS if i not in off], "desactivados_por_defecto": dict(off),
+            "reglas_aplicadas": reglas}
+
+
 def calcular_escenarios(entradas: Any, params: Any = None, modelos_activos: list[str] | None = None,
                         margen_seguridad: float | None = None, precio_actual: float | None = None) -> dict:
     """Valor justo en los dos escenarios (funcion pura y sin red: recalcular con otros WACC/g/sliders es instantaneo).
@@ -1449,6 +1768,9 @@ def calcular_escenarios(entradas: Any, params: Any = None, modelos_activos: list
     (``params``: wacc, g, rf, erp, multiplos objetivo) sobreescriben el Medio; el Pesimista se deriva del Medio vigente.
     ``margen_seguridad`` None => ``params.margen_seguridad`` (0.25 por defecto)."""
     e, p = _como_entradas(entradas), _como_params(params)
+    perfil = perfil_valoracion(e)
+    if modelos_activos is None:          # sin seleccion manual: los activos por defecto del perfil
+        modelos_activos = list(perfil["modelos_por_defecto"])
     mos = margen_seguridad if margen_seguridad is not None else p.margen_seguridad
     px = precio_actual if precio_actual is not None else e.precio
     ms = {esc: calcular_modelos(e, p, esc) for esc in ESCENARIOS}
@@ -1469,12 +1791,15 @@ def calcular_escenarios(entradas: Any, params: Any = None, modelos_activos: list
                         "motivo_medio": m["motivo_exclusion"], "motivo_pesimista": q["motivo_exclusion"],
                         "precio_medio": m["precio_estimado"], "precio_pesimista": q["precio_estimado"],
                         "topes_medio": m["topes"], "topes_pesimista": q["topes"],
-                        "activo": activos is None or m["id"] in activos})
+                        "activo": activos is None or m["id"] in activos,
+                        "activo_por_defecto": m["id"] not in perfil["desactivados_por_defecto"],
+                        "motivo_perfil": perfil["desactivados_por_defecto"].get(m["id"])})
     sup = {esc: supuestos(e, p, esc) for esc in ESCENARIOS}
     out["modelos"] = modelos
     out["supuestos"] = {**sup, "avisos": list(sup["medio"]["avisos"]), "nota": AVISO_ESCENARIOS,
                         "modo": e.modo, "anios_historia": e.anios_historia}
     out["escenarios"] = ESCENARIOS
+    out["perfil"] = perfil
     out["aviso"] = AVISO_ESCENARIOS
     out["rango_modelos"] = out["medio"]["rango_modelos"]      # {"min","max","n"} de los modelos usados del Medio
     out["piso_pesimista"] = out["pesimista"]["fair_value"]
@@ -1701,7 +2026,8 @@ def _precio_sin_ajuste_dividendos(df: pd.DataFrame) -> pd.Series:
 
 
 def _instantaneas_multiplos(precio_raw: pd.Series, eps_q, fcf_q, ebitda_q, rev_q, sh_q, caja, deuda, equity,
-                            k_max: int = ANIOS_HISTORIA, ocf_q: pd.Series | None = None) -> dict:
+                            k_max: int = ANIOS_HISTORIA, ocf_q: pd.Series | None = None,
+                            ffo_q: pd.Series | None = None) -> dict:
     """Multiplos propios en k = 1..``k_max`` anios atras (precio 45 dias despues del cierre del periodo)."""
     out: dict[str, list[float]] = {k: [] for k in RANGOS_MULTIPLOS}
     for k in range(k_max, 0, -1):
@@ -1715,7 +2041,8 @@ def _instantaneas_multiplos(precio_raw: pd.Series, eps_q, fcf_q, ebitda_q, rev_q
             if px:
                 out["pe"].append(px / a_eps[0])
         for clave, serie in (("p_fcf", fcf_q), ("ev_ebitda", ebitda_q), ("ev_revenue", rev_q),
-                             ("ev_ocf", ocf_q if ocf_q is not None else pd.Series(dtype=float))):
+                             ("ev_ocf", ocf_q if ocf_q is not None else pd.Series(dtype=float)), ("ev_fcf", fcf_q),
+                             ("p_s", rev_q), ("p_ffo", ffo_q if ffo_q is not None else pd.Series(dtype=float))):
             a = _anual(serie, k)
             if not a or a[0] <= 0:
                 continue
@@ -1723,7 +2050,7 @@ def _instantaneas_multiplos(precio_raw: pd.Series, eps_q, fcf_q, ebitda_q, rev_q
             if not px or not sh:
                 continue
             cap = px * sh
-            if clave == "p_fcf":
+            if clave in ("p_fcf", "p_s", "p_ffo"):
                 out[clave].append(cap / a[0])
                 continue
             c, d = _asof(caja, a[1]), _asof(deuda, a[1])
@@ -1741,6 +2068,14 @@ def _instantaneas_multiplos(precio_raw: pd.Series, eps_q, fcf_q, ebitda_q, rev_q
 # --- Series multi-anio -----------------------------------------------------------------------------------------
 _NETO = ["us-gaap:NetIncomeLoss", "us-gaap:ProfitLoss", "us-gaap:NetIncomeLossAvailableToCommonStockholdersBasic"]
 _DIVIDENDOS = ["us-gaap:PaymentsOfDividends", "us-gaap:PaymentsOfDividendsCommonStock"]
+
+
+def _ffo_serie(neto_q: pd.Series, da_q: pd.Series) -> pd.Series | None:
+    """FFO trimestral aproximado = beneficio neto + D&A (sin ajustar ganancias/perdidas por venta de inmuebles ni deterioros)."""
+    if neto_q is None or da_q is None or neto_q.empty or da_q.empty:
+        return None
+    idx = neto_q.index.intersection(da_q.index)
+    return (neto_q.reindex(idx) + da_q.reindex(idx)).dropna() if len(idx) else None
 
 
 def _ttm_rolling(q: pd.Series) -> pd.Series:
@@ -1921,6 +2256,52 @@ def _crecimientos_forward(e: EntradasValoracion, info: dict) -> None:
         e.fuentes["crec_forward_beneficios"] = "yfinance info (earningsGrowth)"
 
 
+def _consenso_desde_tk(tk_obj: Any) -> dict:
+    """Crecimiento de consenso de yfinance (``Ticker.revenue_estimate`` / ``earnings_estimate``, columna ``growth``) para el
+    ejercicio en curso ("0y") y el siguiente ("+1y"). Devuelve {"ing": [..], "ben": [..]} (listas de 0-2 floats finitos)."""
+    out = {"ing": [], "ben": []}
+    for clave, attr in (("ing", "revenue_estimate"), ("ben", "earnings_estimate")):
+        try:
+            df = getattr(tk_obj, attr, None)
+            if df is None or len(df) == 0 or "growth" not in getattr(df, "columns", []):
+                continue
+            vals = []
+            for per in ("0y", "+1y"):
+                v = _f(df.loc[per, "growth"]) if per in df.index else None
+                if v is None:
+                    break
+                vals.append(float(v))
+            out[clave] = vals
+        except Exception:  # noqa: BLE001
+            continue
+    return out
+
+
+def obtener_consenso(ticker: str, tk_obj: Any = None, fetch: Any = None, usar_cache: bool = True) -> dict:
+    """Consenso forward con cache 6 h en disco (solo local; en la nube se consulta cada vez). ``fetch(tk_obj)`` inyectable."""
+    from src.reporting import cache_local
+    clave = f"consenso:{ticker.upper()}"
+    previo = cache_local.obtener(clave, VERSION_CODIGO) if usar_cache else None
+    if isinstance(previo, dict) and ("ing" in previo or "ben" in previo):
+        return {"ing": list(previo.get("ing") or []), "ben": list(previo.get("ben") or [])}
+    if tk_obj is None and fetch is None:
+        return {"ing": [], "ben": []}
+    try:
+        c = (fetch or _consenso_desde_tk)(tk_obj)
+    except Exception:  # noqa: BLE001
+        c = {"ing": [], "ben": []}
+    if usar_cache and (c.get("ing") or c.get("ben")):
+        cache_local.guardar(clave, c, "info", ticker, version=VERSION_CODIGO)
+    return c
+
+
+def _aplicar_consenso(e: EntradasValoracion, ticker: str, tk_obj: Any, usar_cache: bool = True) -> None:
+    c = obtener_consenso(ticker, tk_obj, usar_cache=usar_cache and e.modo != "nube")
+    e.consenso_ing, e.consenso_ben = list(c.get("ing") or []), list(c.get("ben") or [])
+    if e.consenso_ing or e.consenso_ben:
+        e.fuentes["consenso"] = "yfinance (revenue_estimate / earnings_estimate, growth 0y y +1y)"
+
+
 def _campos_mercado(e: EntradasValoracion, df, info: dict) -> None:
     """52 semanas (ultimas ``SESIONES_52S`` sesiones del df, sin red), objetivos de analistas y forward EPS de ``info``.
 
@@ -2000,6 +2381,7 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
     modo, anios = _resolver_modo(modo, anios)
     from src.reporting import cache_local
     cachear = bool(usar_cache and facts is None and modo == "local" and cache_local.habilitado())
+    cache_consenso = bool(usar_cache and facts is None)       # con facts inyectados (tests/offline) nada va al disco
     if cachear:
         previo = cache_local.obtener(_clave_entradas(ticker, anios, df), VERSION_CODIGO)
         if isinstance(previo, dict):
@@ -2011,6 +2393,7 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
             e.rf = rf if rf is not None else obtener_rf()
             _crecimientos_forward(e, info)
             _campos_mercado(e, df, info)
+            _aplicar_consenso(e, ticker, tk_obj, cache_consenso)
             e.fuentes["cache"] = "cache local en disco (entradas)"
             return e
     e = EntradasValoracion(ticker=ticker, sector=info.get("sector"), industria=info.get("industry"), modo=modo,
@@ -2066,6 +2449,7 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
     _validar_por_accion(e)
     _crecimientos_forward(e, info)
     _campos_mercado(e, df, info)
+    _aplicar_consenso(e, ticker, tk_obj, cache_consenso)
     e.rf = rf if rf is not None else obtener_rf()
     if e.rf is not None:
         fu["rf"] = "^TNX (yfinance), cache 24 h"
@@ -2524,7 +2908,7 @@ def _extraer_xbrl(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios:
         e.multiplos_hist = _instantaneas_multiplos(
             precio, eps_q if vigente(eps_q) else pd.Series(dtype=float), fcf_q, ebitda_q,
             rev_q if vigente(rev_q) else pd.Series(dtype=float), sh_q, caja_s, deuda_s, eq_s, k_max=anios,
-            ocf_q=ocf_q if vigente(ocf_q) else None)
+            ocf_q=ocf_q if vigente(ocf_q) else None, ffo_q=_ffo_serie(neto_q, da_q))
 
 
 def _completar_con_info(e: EntradasValoracion, info: dict, df, sq: float | None = None) -> None:
@@ -2593,6 +2977,8 @@ def _completar_con_info(e: EntradasValoracion, info: dict, df, sq: float | None 
         elif div is not None:
             fu["dividendo_anual"] = "yfinance history (sin dividendos en 12 meses)"
     e.dividendo_anual = div
+    if div is not None and _f(e.precio):
+        e.dividend_yield = float(div) / float(e.precio)
     if e.fcf_ltm is None:
         e.avisos.append("FCF no disponible")
 
@@ -2667,8 +3053,15 @@ def _entradas_en(e: EntradasValoracion, rows: list[dict], fechas_rows: np.ndarra
             mh["pe"].append(pj / eps_j)
         if fcf_j and fcf_j > 0:
             mh["p_fcf"].append(cap / fcf_j)
+        if rev_j and rev_j > 0:
+            mh["p_s"].append(cap / rev_j)
+        ffo_j = (_f(rj.get("neto")) or 0.0) + (_f(rj.get("da")) or 0.0) if _f(rj.get("neto")) is not None and _f(rj.get("da")) is not None else None
+        if ffo_j and ffo_j > 0:
+            mh["p_ffo"].append(cap / ffo_j)
         c_j, d_j = _f(rj.get("caja")), _f(rj.get("deuda"))
         if c_j is not None and d_j is not None:
+            if fcf_j and fcf_j > 0:
+                mh["ev_fcf"].append((cap + d_j - c_j) / fcf_j)
             if eb_j and eb_j > 0:
                 mh["ev_ebitda"].append((cap + d_j - c_j) / eb_j)
             ocf_j = _f(rj.get("ocf"))
@@ -2762,6 +3155,8 @@ def serie_valor_justo_historica(entradas: Any, df: pd.DataFrame, params: Any = N
     import time
     t0 = time.time()
     e, p = _como_entradas(entradas), _como_params(params)
+    if modelos_activos is None:     # mismo conjunto que la tarjeta (activos por defecto del perfil actual) para que el ancla coincida
+        modelos_activos = list(perfil_valoracion(e)["modelos_por_defecto"])
     modo, anios = _resolver_modo(modo or e.modo, anios or (None if modo else e.anios_historia))
     ticker = e.ticker or ""
     base = {"ticker": ticker, "modo": modo, "anios": anios, "fechas": [], "valor_justo": [], "precio": [],

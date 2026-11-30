@@ -220,6 +220,8 @@ html,body,body.body--dark,.q-layout,.q-page-container,.q-page{background:$BG_PAG
 .vj-pista-link{font-size:12px;color:$ACENTO_TXT;cursor:pointer;text-decoration:underline dotted}
 .vj-pista-link:hover,.vj-pista-link:focus{color:$TXT}
 .vj-desglose{display:flex;gap:16px;align-items:flex-start;width:100%}
+.vj-chip{display:inline-block;padding:1px 10px;border-radius:10px;font-size:12px;font-weight:600;color:$ACENTO_TXT;
+  border:1px solid $ACENTO_TXT;background:$BG_PAGINA;cursor:help}
 @container (max-width: 980px){.vj-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .vj-desglose{flex-direction:column}.vj-desglose>*{width:100%}}
 @container (max-width: 560px){.vj-kpis{grid-template-columns:minmax(0,1fr)}
@@ -759,9 +761,9 @@ def js_actualizar(html_id: str, tema: dict | None = None, datos: dict | None = N
 # --- Valor justo: logica pura (sin NiceGUI ni red) ---------------------------------------------------------
 VJ_DEBOUNCE_S = 0.25   # espera tras mover un slider antes de recalcular (evita recalcular en cada pixel)
 VJ_SLIDERS = {"wacc": (4.0, 16.0, 0.1), "g": (0.0, 5.0, 0.1), "mos": (0.0, 60.0, 1.0)}   # (min, max, paso) en %
-ESTADOS_MODELO = ("activo", "outlier", "desactivado", "no_aplica")
+ESTADOS_MODELO = ("activo", "outlier", "desactivado", "desactivado_perfil", "no_aplica")
 NOMBRES_ESTADO = {"activo": "Activo", "outlier": "Outlier", "desactivado": "Desactivado por usuario",
-                  "no_aplica": "No aplica"}
+                  "desactivado_perfil": "Desactivado por perfil", "no_aplica": "No aplica"}
 # Diagnostico de valoracion (tarjeta 4). Umbral NOMBRADO y alineado con las bandas del grafico historico: el precio esta a
 # +10 % o mas por encima del Valor Justo Medio (banda +10 %) => Sobrevalorada; a -10 % o mas por debajo (banda -10 %) =>
 # Infravalorada; entre ambas => En linea. Es una etiqueta de lectura rapida, no una recomendacion.
@@ -827,8 +829,13 @@ def diagnostico_valoracion(precio: float | None, valor_justo: float | None, ince
             "debil": nota_soporte(incertidumbre, n_usados)}
 
 
-def estado_modelo(modelo: dict, agregado: dict, activo_usuario: bool = True) -> tuple[str, str]:
-    """(clave, texto) del estado de un modelo: no_aplica > desactivado > outlier > activo (el texto lleva el motivo).
+def estado_modelo(modelo: dict, agregado: dict, activo_usuario: bool = True,
+                  motivo_perfil: str | None = None) -> tuple[str, str]:
+    """(clave, texto) del estado de un modelo: no_aplica > desactivado (por perfil o por usuario) > outlier > activo.
+
+    ``motivo_perfil`` (no None) indica que el modelo esta apagado PORQUE el perfil sectorial lo desactiva por defecto y el
+    usuario no lo ha tocado: "Desactivado por perfil: <motivo>". Si el usuario apaga un modelo que el perfil activa, es
+    "Desactivado por usuario".
 
     Acepta el modelo de ``calcular_escenarios()["modelos"]`` (``aplicable``/``motivo`` + ``aplicable_medio``/``_pesimista``)
     o el de un escenario (``motivo_exclusion``). ``agregado`` = el del Escenario Medio (outliers). Si el modelo solo aplica
@@ -836,6 +843,8 @@ def estado_modelo(modelo: dict, agregado: dict, activo_usuario: bool = True) -> 
     if not modelo.get("aplicable"):
         return "no_aplica", f"No aplica: {modelo.get('motivo_exclusion') or modelo.get('motivo') or 'sin datos'}"
     if not activo_usuario:
+        if motivo_perfil is not None:
+            return "desactivado_perfil", f"{NOMBRES_ESTADO['desactivado_perfil']}: {motivo_perfil or 'no encaja con el sector'}"
         return "desactivado", NOMBRES_ESTADO["desactivado"]
     if modelo["id"] in (agregado or {}).get("modelos_outlier", []):
         return "outlier", "Outlier: excluido del promedio (filtro IQR)"
@@ -846,6 +855,75 @@ def estado_modelo(modelo: dict, agregado: dict, activo_usuario: bool = True) -> 
 
 def ids_por_familia(familia: str) -> list[str]:
     return [i for i, _, f in fv.MODELOS if f == familia]
+
+
+# --- Perfil sectorial del motor (enrutador): modelos por defecto, motivos y chip de metodologia ------------------------
+def perfil_de(esc: dict | None) -> dict | None:
+    """``esc["perfil"]`` normalizado (``id``, ``nombre``, ``descripcion``, ``modelos_por_defecto``,
+    ``desactivados_por_defecto`` como dict id -> motivo, ``reglas_aplicadas``) o None si el motor no lo expone."""
+    pf = (esc or {}).get("perfil")
+    if not isinstance(pf, dict) or not (pf.get("nombre") or pf.get("id")):
+        return None
+    des = pf.get("desactivados_por_defecto") or {}
+    if isinstance(des, (list, tuple)):
+        tmp = {}
+        for x in des:
+            if isinstance(x, dict) and x.get("id"):
+                tmp[x["id"]] = str(x.get("motivo") or "")
+            elif isinstance(x, (list, tuple)) and x:
+                tmp[str(x[0])] = str(x[1]) if len(x) > 1 else ""
+            elif isinstance(x, str):
+                tmp[x] = ""
+        des = tmp
+    reglas = pf.get("reglas_aplicadas") or []
+    if isinstance(reglas, str):
+        reglas = [reglas]
+    return {"id": pf.get("id"), "nombre": str(pf.get("nombre") or pf.get("id")), "descripcion": str(pf.get("descripcion") or ""),
+            "modelos_por_defecto": list(pf.get("modelos_por_defecto") or []),
+            "desactivados_por_defecto": {str(k): str(v or "") for k, v in dict(des).items()},
+            "reglas_aplicadas": [str(r) for r in reglas]}
+
+
+def activos_por_defecto(esc: dict | None) -> dict[str, bool]:
+    """Casillas iniciales de un ticker segun su perfil: ``modelos[i]["activo_por_defecto"]`` si viene; si no,
+    ``perfil["modelos_por_defecto"]``; sin perfil (motor anterior) todos activos. Cubre TODOS los ids de ``fv.MODELOS``."""
+    pf = perfil_de(esc)
+    por_fila = {m["id"]: bool(m["activo_por_defecto"]) for m in (esc or {}).get("modelos") or []
+                if isinstance(m, dict) and "activo_por_defecto" in m}
+    defecto = set(pf["modelos_por_defecto"]) if pf and pf["modelos_por_defecto"] else None
+    out = {}
+    for i in fv.IDS_MODELOS:
+        if i in por_fila:
+            out[i] = por_fila[i]
+        elif defecto is not None:
+            out[i] = i in defecto and i not in (pf or {}).get("desactivados_por_defecto", {})
+        else:
+            out[i] = True
+    return out
+
+
+def motivos_perfil(esc: dict | None) -> dict[str, str]:
+    """id -> motivo de los modelos que el perfil desactiva por defecto (``motivo_perfil`` por fila o la lista del perfil)."""
+    out = dict((perfil_de(esc) or {}).get("desactivados_por_defecto") or {})
+    for m in (esc or {}).get("modelos") or []:
+        if isinstance(m, dict) and m.get("activo_por_defecto") is False:
+            out[m["id"]] = str(m.get("motivo_perfil") or out.get(m["id"]) or "")
+    return out
+
+
+def texto_chip_metodologia(esc: dict | None) -> tuple[str, str]:
+    """(texto del chip, tooltip): "Metodología: Tech / asset-light" y la descripcion + reglas aplicadas del perfil.
+    Sin perfil: ("", "")."""
+    pf = perfil_de(esc)
+    if pf is None:
+        return "", ""
+    tip = pf["descripcion"]
+    if pf["reglas_aplicadas"]:
+        tip = (tip + " " if tip else "") + "Reglas aplicadas: " + "; ".join(pf["reglas_aplicadas"]) + "."
+    n_off = len(motivos_perfil(esc))
+    if n_off:
+        tip += f" Modelos desactivados por defecto: {n_off} (puedes activarlos en el detalle de modelos)."
+    return f"Metodología: {pf['nombre']}", tip.strip()
 
 
 def valor_justo_de_entradas(entradas: Any, params: "fv.ParametrosValoracion | None" = None,
@@ -1392,6 +1470,9 @@ def texto_guia_tarjeta() -> list[str]:
         "Las tres pistas comparten la misma escala horizontal: se comparan a simple vista. La línea vertical tenue es el "
         "precio actual. Mercado = mínimo y máximo de 52 semanas; Analistas = objetivos bajo, alto y medio (si hay "
         "cobertura); Modelos = del piso Pesimista o el mínimo de los modelos al máximo, con el valor justo Medio marcado.",
+        "Metodología (chip junto a los pesos): el perfil sectorial que eligió el motor (p. ej. bancos, REITs o tecnología "
+        "asset-light) y que decide qué modelos arrancan activos; pasa el ratón para ver sus reglas. Tus cambios en las "
+        "casillas valen en este ticker; «Restaurar perfil» vuelve a los del perfil.",
         "ADRs y emisores extranjeros (p. ej. ASML, TSM): las cifras de los estados se convierten a la moneda de cotización "
         "con el tipo de cambio VIGENTE y por el ratio ADR (acciones ordinarias por título cotizado); no se aplica el tipo "
         "de cambio histórico de cada reporte. Los avisos bajo las cifras lo indican.",
@@ -1516,7 +1597,19 @@ def _expl_modelos() -> dict[str, str]:
         "ddm": "Modelo de dividendos de Gordon: dividendo siguiente / (ke - g).",
         "epv": "Valor actual de las ganancias normalizadas SIN crecimiento (Greenwald); es un piso de crecimiento cero.",
         "graham": f"Raíz de {_es(fv.GRAHAM_FACTOR, 1)} x EPS x valor contable por acción.",
-        "lynch": "PEG = 1: EPS x crecimiento del EPS (%), con tope de crecimiento (25 % Medio / 15 % Pesimista)."}
+        "lynch": "PEG = 1: EPS x crecimiento del EPS (%), con tope de crecimiento (25 % Medio / 15 % Pesimista).",
+        "dcf_5y_ebitda_exit": "DCF de 5 años desde el EBITDA, pero el valor terminal es un múltiplo de salida EV/EBITDA "
+                              "(lo que pagaría el mercado al final) en vez del crecimiento perpetuo g.",
+        "dcf_10y_ebitda_exit": "Como el anterior, a 10 años: valor terminal = EBITDA del último año x múltiplo de salida.",
+        "dcf_10y_revenue_exit": "DCF de 10 años desde los ingresos con valor terminal por múltiplo de salida sobre ingresos "
+                                "(útil cuando el margen aún no es estable).",
+        "ev_fcf": "FCF x EV/FCF objetivo, menos la deuda neta, por acción (como P/FCF pero a nivel de empresa: neutral a "
+                  "la deuda).",
+        "exceso_retorno": "Bancos y aseguradoras: valor contable + valor actual del retorno en exceso (ROE − costo del "
+                          "capital ke) x patrimonio. Si el ROE no supera a ke, vale como su valor contable.",
+        "p_ffo": "REITs: FFO por acción (beneficio + amortización inmobiliaria, sin ventas de inmuebles) x P/FFO objetivo; el "
+                 "beneficio contable de un REIT está deprimido por la amortización de sus edificios.",
+        "p_s": "Ventas por acción x P/S objetivo: para empresas sin beneficios estables, donde P/E y FCF no informan."}
 
 
 def regla_pesos_familias() -> str:
@@ -1548,6 +1641,71 @@ def texto_pesos_familias(agg: dict | None) -> str:
         f"{g} {_es(pesos[g] * 100, 0)} %" + (f" (n={n[g]})" if g in n else "") for g in orden)
 
 
+def _const(*nombres: str) -> Any:
+    """Primera constante del motor que exista (los nombres pueden variar entre versiones); None si ninguna."""
+    for n in nombres:
+        if hasattr(fv, n):
+            return getattr(fv, n)
+    return None
+
+
+def texto_filtro_mediana() -> str | None:
+    """Filtro de outliers alrededor de la mediana (±X %), si el motor lo define; None si no."""
+    x = _const("DESVIO_MEDIANA_MAX", "OUTLIER_MEDIANA_PCT", "FILTRO_MEDIANA_PCT", "MAX_DESVIO_MEDIANA")
+    x = _num(x)
+    if x is None or x <= 0:
+        return None
+    x = x / 100.0 if x > 1.5 else x
+    return (f"Además del IQR, se descarta cualquier modelo que se aleje más de ±{_es(x * 100, 0)} % de la mediana de "
+            f"los modelos válidos (un valor así casi siempre es un dato roto o un supuesto que no encaja con el negocio).")
+
+
+def texto_wacc() -> str:
+    """WACC del Escenario Medio en una frase, con las constantes vigentes del motor."""
+    bmin, bmax = _const("BETA_MIN"), _const("BETA_MAX")
+    beta = f", beta acotada a {_es(bmin, 2)}-{_es(bmax, 2)}" if bmin is not None and bmax is not None else ""
+    return (f"WACC del Escenario Medio por CAPM: tasa libre de riesgo (^TNX) + beta x prima de riesgo de "
+            f"{_pct(fv.ERP_DEFECTO, 2)}{beta}; el resultado se acota a {_pct(fv.WACC_MIN, 1)}-{_pct(fv.WACC_MAX, 1)}.")
+
+
+def texto_perfiles() -> list[str]:
+    """El enrutador por sector en lenguaje simple: cada perfil y su descripcion, leidos del motor si los expone."""
+    perfiles = _const("PERFILES", "PERFILES_SECTOR", "PERFILES_VALORACION")
+    lineas = ["Cuando el motor asigna un **perfil sectorial** (la «Metodología» que aparece en la tarjeta), cada empresa "
+              "arranca solo con los modelos que encajan con su negocio: los que no informan en ese sector (p. ej. DCF de "
+              "flujo libre en un banco) salen desactivados por defecto, con su motivo. Todos siguen visibles y puedes "
+              "activarlos a mano; al cambiar de ticker se aplica el perfil del nuevo y «Restaurar perfil» vuelve a él. Si "
+              "el ticker no trae perfil, todos los modelos arrancan activos."]
+    pb = _const("PB_ASSET_LIGHT")
+    cx = _const("CAPEX_REV_PESADA")
+    dy = _const("DDM_YIELD_MIN_PERFIL")
+    reglas = {   # reglas del enrutador en lenguaje simple; las cifras salen de las constantes del motor
+        "pre_rentable": "sin ganancias ni flujo de caja libre (EPS y FCF ≤ 0): solo múltiplos de ingresos (EV/Ingresos y P/S).",
+        "financiero": "bancos y aseguradoras: retorno en exceso (ROE − ke), P/B, P/E y dividendos; EBITDA y FCF no "
+                      "significan lo mismo en un balance bancario.",
+        "reit": "REITs: P/FFO, dividendos y EV/EBITDA; sin P/E contable ni Graham (la amortización de los inmuebles "
+                "deprime el beneficio y el valor contable histórico no refleja su valor).",
+        "intensivo_capital": "intensivo en capital o cíclico: todos los modelos, con el capex inicial del DCF normalizado si "
+                             "está muy por encima de su promedio reciente.",
+        "tech_asset_light": "tecnología, software y medios (o P/B muy alto con FCF positivo"
+                            + (f", P/B > {_es(pb, 0)}x" if pb else "") + ", sin manufactura pesada"
+                            + (f": capex < {_pct(cx, 0)} de los ingresos" if cx else "")
+                            + "): DCF, P/E forward, EV/FCF y EV/EBITDA; sin Graham ni P/B, porque el valor contable no "
+                              "captura intangibles ni recompras.",
+        "general": "el resto: todos los modelos aplicables."}
+    nombres = perfiles if isinstance(perfiles, dict) else {}
+    for k, v in nombres.items():
+        nombre = v.get("nombre", k) if isinstance(v, dict) else str(v)
+        desc = (v.get("descripcion") if isinstance(v, dict) else None) or reglas.get(k, "")
+        lineas.append(f"**{nombre}**" + (f": {desc}" if desc else ""))
+    if nombres:
+        extra = "P/FFO solo se activa en REITs, el retorno en exceso solo en financieras y P/S solo en pre-rentables"
+        if dy:
+            extra += f"; el DDM se desactiva si el rendimiento por dividendo es menor que {_pct(dy, 1)}"
+        lineas.append("Reglas para todos los perfiles: " + extra + ".")
+    return lineas
+
+
 def explicacion_modelos(modelos: list[dict] | None = None) -> dict:
     """Contenido del acordeon «Explicación de los modelos y familias» como datos: ``familias`` (que mide cada una),
     ``modelos`` (una linea por modelo) y ``no_aplican`` (modelo + motivo REAL del motor para el ticker actual)."""
@@ -1563,7 +1721,8 @@ def explicacion_modelos(modelos: list[dict] | None = None) -> dict:
                                "hoy o paga, con sesgos propios; en empresas de alto crecimiento suelen dar por debajo del precio.")]
     expl = _expl_modelos()
     por_id = {m["id"]: m for m in (modelos or [])}
-    lista = [{"id": i, "nombre": n, "familia": fam, "linea": expl.get(i, "")} for i, n, fam in fv.MODELOS]
+    lista = [{"id": i, "nombre": n, "familia": fam, "linea": expl.get(i) or f"Modelo «{n}» del motor (familia {fam})."}
+             for i, n, fam in fv.MODELOS]
     no = [{"id": m["id"], "nombre": m["nombre"], "motivo": m.get("motivo") or m.get("motivo_exclusion") or "sin datos"}
           for m in por_id.values() if not m.get("aplicable")]
     return {"familias": familias, "modelos": lista, "no_aplican": no}
@@ -2111,6 +2270,16 @@ def _seccion_valor_justo() -> dict:
             f"muy por debajo del precio (Graham y EPV subestiman negocios con poco capital contable; Lynch usa el crecimiento "
             f"histórico y ignora los dividendos); Graham no aplica con P/B mayor que {_es(fv.GRAHAM_PB_MAX, 0)}. Ejemplo de "
             f"Graham: raíz de {_es(fv.GRAHAM_FACTOR, 1)} x EPS x valor contable = **{_es(ej['graham'], 1)} USD**."]},
+        "### Modelos por sector (perfil) y modelos adicionales",
+        *texto_perfiles(),
+        *([("Modelos adicionales del motor: " + "; ".join(
+            f"**{n}**: {_expl_modelos()[i]}" for i, n, _f in fv.MODELOS
+            if i in ("dcf_5y_ebitda_exit", "dcf_10y_ebitda_exit", "dcf_10y_revenue_exit", "ev_fcf", "exceso_retorno", "p_ffo",
+                     "p_s")))] if any(i in fv.IDS_MODELOS for i in ("dcf_5y_ebitda_exit", "dcf_10y_ebitda_exit",
+                                                                     "dcf_10y_revenue_exit", "ev_fcf", "exceso_retorno",
+                                                                     "p_ffo", "p_s")) else []),
+        texto_wacc(),
+        *([texto_filtro_mediana()] if texto_filtro_mediana() else []),
         "### El valor justo consolidado y el margen de seguridad",
         f"Se filtran los modelos activos y válidos, con {fv.MIN_MODELOS_IQR} o más se descartan los outliers (IQR) y el "
         f"valor justo es un **promedio ponderado por familias** (DCF, Múltiplos y Valor / Dividendos). "
@@ -2693,6 +2862,11 @@ class Vista:
         # Valor justo: TODO el estado vive aqui (la entrada liviana res["entradas_valoracion"] se cachea; sin red)
         self.vj_params = fv.ParametrosValoracion()
         self.vj_activos: dict[str, bool] = {i: True for i in fv.IDS_MODELOS}
+        # Casillas por defecto del perfil sectorial del ticker actual (las que puso el motor). Si ``vj_activos`` coincide
+        # con ellas se sigue el perfil (``modelos_activos=None``); si el usuario cambia algo, prevalece su eleccion
+        # mientras siga en ese ticker. Al cambiar de ticker (o «Restaurar perfil») se reaplican los del nuevo perfil.
+        self._vj_activos_perfil: dict[str, bool] | None = None
+        self._vj_reaplicar_perfil = True
         self.vj_ticker: str | None = None           # ticker y dict de entradas (por identidad) ya cargados
         self.vj_dict: dict | None = None
         self.vj_gen = 0                             # sube cada vez que cambian las entradas (parte de la huella de la serie)
@@ -2898,8 +3072,13 @@ class Vista:
         self.vj_kpi["incert"].tooltip(f"Coeficiente de variación (CV) de los modelos usados: Baja < {_es(fv.CV_BAJO, 2)}, "
                                       f"Alta > {_es(fv.CV_ALTO, 2)} o menos de {fv.MIN_MODELOS_CONFIABLE} modelos.")
         # Pesos reales de cada familia en el consolidado (ponderacion dinamica del motor)
-        self.vj_pesos = ui.label("").classes("text-caption txt-muted").props("data-vj=pesos-familias")
-        self.vj_pesos.tooltip(regla_pesos_familias())
+        with ui.row().classes("w-full items-center gap-2"):
+            self.vj_chip = ui.label("").classes("vj-chip").props("data-vj=metodologia tabindex=0")
+            with self.vj_chip:
+                self.vj_chip_tip = ui.tooltip("")
+            self.vj_chip.visible = False
+            self.vj_pesos = ui.label("").classes("text-caption txt-muted").props("data-vj=pesos-familias")
+            self.vj_pesos.tooltip(regla_pesos_familias())
         # Avisos de datos del motor (moneda/FX de ADRs, datos descartados...): compactos, bajo los KPIs
         self.vj_avisos_datos = ui.column().classes("gap-0 w-full").props("data-vj=avisos-datos")
         # ---- Bloque 2: 3 pistas de rango con escala comun (Mercado, Analistas, Modelos)
@@ -2970,7 +3149,12 @@ class Vista:
                             .props("dense outline size=sm data-accion=vj-dcf")
                         ui.button("Solo Múltiplos", on_click=lambda: self._vj_seleccionar(ids_por_familia("Múltiplos"))) \
                             .props("dense outline size=sm data-accion=vj-multiplos")
-                    ui.label("Los modelos desactivados se mantienen al cambiar de ticker. «Solo DCF» y «Solo Múltiplos» "
+                        ui.button("Restaurar perfil", on_click=self._vj_restaurar_perfil) \
+                            .props("dense outline size=sm data-accion=vj-perfil") \
+                            .tooltip("Vuelve a los modelos por defecto del perfil sectorial de este ticker")
+                    ui.label("Cada ticker arranca con los modelos por defecto de su perfil sectorial (Metodología). Tus "
+                             "cambios valen mientras sigas en ese ticker: ya no se mantienen al cambiar de ticker, donde se "
+                             "reaplica el perfil del nuevo; «Restaurar perfil» vuelve a ellos. «Solo DCF» y «Solo Múltiplos» "
                              "muestran visiones distintas del mismo negocio y pueden diferir mucho; «Todos» los reactiva. "
                              "Los modelos no son independientes: N modelos no equivalen a N confirmaciones.") \
                         .classes("text-caption txt-muted").props("data-vj=nota-seleccion")
@@ -3026,7 +3210,12 @@ class Vista:
         self.vj_params = fv.ParametrosValoracion(margen_seguridad=self.vj_params.margen_seguridad,
                                                  g=self.vj_params.g)
         self.vj_wacc_tocado = False
+        self._vj_reaplicar_perfil = True          # ticker o entradas nuevas: casillas por defecto del perfil
         self._vj_poner_sliders(automatico=True)
+
+    def _vj_sigue_perfil(self) -> bool:
+        """True si las casillas son las del perfil (el usuario no las ha cambiado en este ticker)."""
+        return self._vj_activos_perfil is not None and self.vj_activos == self._vj_activos_perfil
 
     def _vj_calcular(self) -> dict | None:
         """Escenarios Medio y Pesimista (``fv.calcular_escenarios``: ~2-13 ms, en memoria y sin red); None sin entradas.
@@ -3039,8 +3228,17 @@ class Vista:
             return None
         res = CACHE.get(self.ticker or "") or {}
         px = _num(res.get("precio_actual")) or self.vj_entradas.precio
-        ids = [i for i, v in self.vj_activos.items() if v]
-        self.vj_esc = fv.calcular_escenarios(self.vj_entradas, self.vj_params, ids, self.vj_params.margen_seguridad, px)
+        if self._vj_reaplicar_perfil or self._vj_sigue_perfil():
+            # Primera vez en el ticker (o siguiendo el perfil): modelos_activos=None -> el motor usa los del perfil
+            esc = fv.calcular_escenarios(self.vj_entradas, self.vj_params, None, self.vj_params.margen_seguridad, px)
+            defecto = activos_por_defecto(esc)
+            if self._vj_reaplicar_perfil or defecto != self._vj_activos_perfil:
+                self.vj_activos, self._vj_activos_perfil = dict(defecto), dict(defecto)
+            self._vj_reaplicar_perfil = False
+            self.vj_esc = esc
+        else:
+            ids = [i for i, v in self.vj_activos.items() if v]
+            self.vj_esc = fv.calcular_escenarios(self.vj_entradas, self.vj_params, ids, self.vj_params.margen_seguridad, px)
         self.vj_agg = self.vj_esc["medio"]
         return self.vj_esc
 
@@ -3133,6 +3331,11 @@ class Vista:
     def _vj_seleccionar(self, ids: list[str]) -> None:
         """Botones Todos / Solo DCF / Solo Multiplos: deja activos exactamente ``ids``."""
         self.vj_activos = {i: i in ids for i in fv.IDS_MODELOS}
+        self._vj_aplicar()
+
+    def _vj_restaurar_perfil(self) -> None:
+        """Boton «Restaurar perfil»: vuelve a las casillas por defecto del perfil sectorial del ticker."""
+        self._vj_reaplicar_perfil = True
         self._vj_aplicar()
 
     def _toggle_vj(self, valor: bool) -> None:
@@ -3353,6 +3556,7 @@ class Vista:
                 self.vj_kpi["diag"].classes(remove="vj-badge vj-mini vj-dx-infra vj-dx-linea vj-dx-sobre vj-dx-debil")
                 self.vj_kpi["incert"].classes(remove="vj-badge vj-baja vj-media vj-alta")
                 self.vj_up.text, self.vj_techo.text, self.vj_pesos.text = "n/d", "n/d", ""
+                self.vj_chip.text, self.vj_chip.visible = "", False
                 self.vj_up.classes(remove="vj-up-pos vj-up-neg vj-tenue", add="vj-up-nd")
                 self._vj_pintar_pistas(None, None)
                 self._vj_pintar_avisos_datos()
@@ -3415,12 +3619,20 @@ class Vista:
                                             + "; estrés duro) → techo: máximo de "
                                             + f"{k['n_rango']} modelo{'s' if k['n_rango'] != 1 else ''} válido{'s' if k['n_rango'] != 1 else ''}")
             self.vj_pesos.text = texto_pesos_familias(med)
+            chip, tip = texto_chip_metodologia(esc)
+            self.vj_chip.text, self.vj_chip.visible = chip, bool(chip)
+            self.vj_chip_tip.text = tip
             self._vj_pintar_pistas(esc, px)
             self._vj_pintar_avisos_datos()
+            mot_pf = motivos_perfil(esc)
+            pf_def = self._vj_activos_perfil or {}
             for m in esc["modelos"]:
+                if m["id"] not in self.vj_rows:     # id nuevo del motor sin fila (no deberia: las filas salen de fv.MODELOS)
+                    continue
                 fila = self.vj_rows[m["id"]]
                 activo = bool(self.vj_activos.get(m["id"], True))
-                clave, texto = estado_modelo(m, med, activo)
+                por_perfil = m["id"] in mot_pf and not activo and pf_def.get(m["id"]) is False
+                clave, texto = estado_modelo(m, med, activo, mot_pf[m["id"]] if por_perfil else None)
                 fila["chk"].set_enabled(bool(m["aplicable"]))
                 fila["chk"].value = activo and bool(m["aplicable"])
                 fila["precio"].text = ("n/d" if not m["aplicable"] else
@@ -3428,6 +3640,8 @@ class Vista:
                 fila["estado"].text = texto
                 fila["estado"].classes(remove="txt-muted txt-aviso txt-ok txt-error")
                 fila["estado"].classes({"activo": "txt-ok", "outlier": "txt-aviso"}.get(clave, "txt-muted"))
+                if clave == "activo" and m["id"] in mot_pf:   # el perfil lo apaga, pero el usuario lo activo
+                    fila["estado"].text = texto + f" (activado por ti; el perfil lo desactiva: {mot_pf[m['id']] or 'sector'})"
                 fila["estado"].props(f"data-estado={clave}")
                 topes = m.get("topes_medio") or m.get("topes_pesimista") or []
                 fila["tope"].text = ("tope activo: " + "; ".join(topes)) if topes and clave in ("activo", "outlier") else ""

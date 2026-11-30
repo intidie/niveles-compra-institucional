@@ -174,7 +174,9 @@ def test_ayuda_del_historico_explica_la_grafica_compacta_y_sus_limites():
 
 
 def test_texto_de_sliders_usa_las_constantes_y_avisa_del_limite():
-    assert "8,0 %" in ui_mod.texto_slider("wacc") and "12,5 %" in ui_mod.texto_slider("wacc") and "200 pb" in ui_mod.texto_slider("wacc")
+    w = ui_mod.texto_slider("wacc")
+    assert ui_mod._pct(fv.WACC_MIN, 1) in w and ui_mod._pct(fv.WACC_MAX, 1) in w and ui_mod._pct(fv.WACC_PESIMISTA_MIN, 1) in w
+    assert f"{fv.WACC_PESIMISTA_SPREAD * 1e4:.0f} pb" in w
     assert "2,5 pp" in ui_mod.texto_slider("g") and "10" in ui_mod.texto_slider("g")
     assert "no mueve el valor justo" in ui_mod.texto_slider("mos")
 
@@ -187,7 +189,8 @@ def test_explicacion_de_modelos_usa_los_motivos_reales_del_motor():
     assert [f[0] for f in ex["familias"]] == ["DCF (flujos descontados)", "Múltiplos", "Valor / Dividendos"]
     assert len(ex["modelos"]) == len(fv.MODELOS) and all(m["linea"] for m in ex["modelos"])
     por = {n["id"]: n["motivo"] for n in ex["no_aplican"]}
-    assert set(por) == {"pe", "graham", "lynch"} and all(por.values())
+    no_aplican_motor = {m["id"] for m in esc["modelos"] if not m["aplicable"]}
+    assert set(por) == no_aplican_motor and {"pe", "graham", "lynch"} <= set(por) and all(por.values())
     motivo_motor = next(m for m in esc["modelos"] if m["id"] == "pe")["motivo"]
     assert por["pe"] == motivo_motor
     assert ui_mod.explicacion_modelos(None)["no_aplican"] == []
@@ -361,7 +364,8 @@ def test_serie_con_error_no_se_cachea_y_calcular_serie_no_lanza(df_sintetico):
 
 def test_serie_real_con_entradas_y_precios_sinteticos(vista, df_sintetico):
     """Sin red: la serie real (motor de A) de las entradas ricas termina en el valor justo Medio actual (ancla)."""
-    s = ui_mod.calcular_serie(vista.vj_entradas, df_sintetico, vista.vj_params, list(fv.IDS_MODELOS), 10)
+    activos = [i for i, v in vista.vj_activos.items() if v]          # los del perfil del ticker (o todos sin perfil)
+    s = ui_mod.calcular_serie(vista.vj_entradas, df_sintetico, vista.vj_params, activos, 10)
     assert s["fechas"] and s["ancla"]["valor_justo"] == pytest.approx(vista.vj_agg["fair_value"], rel=1e-6)
     opc = ui_mod.opciones_historico(s, vista.vj_esc)
     assert len(opc["series"]) == 10 and opc["series"][-3]["markLine"]["data"]

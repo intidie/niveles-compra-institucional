@@ -194,11 +194,11 @@ def test_tasa_efectiva_tiene_piso():
 
 
 def test_pisos_de_beta_y_wacc_y_rf_por_defecto():
-    assert (fv.WACC_MIN, fv.WACC_MAX, fv.RF_DEFECTO, fv.ERP_DEFECTO) == (0.08, 0.115, 0.0425, 0.045)
-    # beta 0.3 -> Blume 2/3*0.3 + 1/3 = 0.5333 ; ke = 0.04 + 0.5333*0.05 = 0.066667 < piso: WACC = 0.08 (piso Medio)
+    assert (fv.WACC_MIN, fv.WACC_MAX, fv.RF_DEFECTO, fv.ERP_DEFECTO) == (0.07, 0.135, 0.042, 0.0475)
+    # beta 0.3 -> Blume 2/3*0.3 + 1/3 = 0.5333 -> acotada a 0.65 ; ke = 0.04 + 0.65*0.05 = 0.0725 > piso 7 %: WACC = 0.0725
     t = fv.calcular_tasas(ent(beta=0.3), Par(rf=0.04, erp=0.05))
-    assert t["beta"] == pytest.approx(0.5333333) and t["ke_capm"] == pytest.approx(0.04 + 0.5333333 * 0.05)
-    assert t["wacc"] == 0.08 and any("WACC" in x for x in t["topes_wacc"])
+    assert t["beta"] == pytest.approx(0.65) and t["ke_capm"] == pytest.approx(0.04 + 0.65 * 0.05)
+    assert t["wacc"] == pytest.approx(0.0725) and any("acotada" in x for x in t["topes_ke"])
     t2 = fv.calcular_tasas(ent(beta=0.7), Par(rf=0.03, erp=0.04))    # ke bajo el piso: WACC acotado
     assert t2["wacc"] == fv.WACC_MIN and any("WACC" in x for x in t2["topes_wacc"])
     assert fv.calcular_tasas(ent(beta=1.0), Par(rf=0.04, erp=0.05))["topes"] == []
@@ -240,7 +240,8 @@ def test_dcf_fcf_exige_anios_de_fcf_positivo_si_hay_historia():
 
 
 # ================================================================ B1: complementarias
-def test_complementarias_mediana_submedias_y_promedio_igualando_familias():
+def test_complementarias_mediana_submedias_y_promedio_igualando_familias(monkeypatch):
+    monkeypatch.setattr(fv, "DESVIO_MEDIANA_MAX", None)      # este test mide las submedias sin el filtro de +-80 % de la mediana
     lista = [{"id": "d1", "familia": "DCF", "precio_estimado": 100.0, "aplicable": True},
              {"id": "d2", "familia": "DCF", "precio_estimado": 120.0, "aplicable": True},
              {"id": "m1", "familia": "Múltiplos", "precio_estimado": 200.0, "aplicable": True},

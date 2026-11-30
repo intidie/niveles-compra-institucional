@@ -50,7 +50,7 @@ def test_init_sin_ticker_los_sliders_coinciden_con_los_parametros(cliente):
     assert v.vj_sl["g"].value == round(fv.CRECIMIENTO_TERMINAL_DEFECTO * 100, 1)
     assert v.vj_sl["mos"].value == round(fv.MARGEN_SEGURIDAD_DEFECTO * 100)
     assert 4.0 < v.vj_sl["wacc"].value < 16.0
-    assert "3,5 %" in v.vj_sl_lbl["g"].text and "25 %" in v.vj_sl_lbl["mos"].text
+    assert "3,0 %" in v.vj_sl_lbl["g"].text and "25 %" in v.vj_sl_lbl["mos"].text
     assert v.vj_params == fv.ParametrosValoracion()
 
 

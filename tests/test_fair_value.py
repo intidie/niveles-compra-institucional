@@ -52,7 +52,7 @@ def test_quince_modelos_con_ids_estables_y_campos():      # los 15 ids originale
     ms = fv.calcular_modelos(ent())
     assert [m["id"] for m in ms] == ["dcf_5y_fcf", "dcf_10y_fcf", "dcf_5y_ebitda", "dcf_10y_ebitda", "dcf_5y_revenue",
                                      "dcf_10y_revenue", "pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf", "ddm", "epv",
-                                     "graham", "lynch", "ev_ocf"]
+                                     "graham", "lynch", "ev_ocf", "dcf_5y_ebitda_exit", "dcf_10y_ebitda_exit", "dcf_10y_revenue_exit", "ev_fcf", "p_s", "p_ffo", "exceso_retorno"]
     for m in ms:
         assert {"id", "nombre", "familia", "precio_estimado", "aplicable", "motivo_exclusion"} <= set(m)
         assert m["familia"] in fv.FAMILIAS and m["nombre"]
@@ -62,7 +62,7 @@ def test_quince_modelos_con_ids_estables_y_campos():      # los 15 ids originale
 def test_sin_datos_nada_aplica_con_motivo_y_sin_lanzar():
     for e in (Ent(), {}, None, {"ticker": "X", "campo_desconocido": 1}):
         ms = fv.calcular_modelos(e)
-        assert len(ms) == 16 and not any(m["aplicable"] for m in ms)
+        assert len(ms) == 23 and not any(m["aplicable"] for m in ms)
         assert all(m["precio_estimado"] is None and m["motivo_exclusion"] for m in ms)
 
 
@@ -225,17 +225,17 @@ def test_pb_no_informativo_con_multiplo_historico_enorme():
 
 # ============================================================================== dividendos y valor
 def test_ddm_gordon_con_ke_capm():
-    # beta de Blume(1.0) = 1.0 ; ke = rf + beta*ERP = 0.04 + 1*0.05 = 0.09 ; g∞ Medio = 3.5 % ; D1 = 2*1.035 = 2.07 ;
-    # valor = 2.07/(0.09-0.035) = 37.636363
+    # beta de Blume(1.0) = 1.0 ; ke = rf + beta*ERP = 0.04 + 1*0.05 = 0.09 ; g∞ Medio = 3.0 % ; D1 = 2*1.03 = 2.06 ;
+    # valor = 2.06/(0.09-0.03) = 34.3333
     e = ent(dividendo_anual=2.0, beta=1.0)
     p = Par(rf=0.04, erp=0.05)
-    assert px(e, "ddm", p) == pytest.approx(2.07 / 0.055, rel=TOL)
+    assert px(e, "ddm", p) == pytest.approx(2.06 / 0.06, rel=TOL)
 
 
 def test_ddm_el_wacc_del_usuario_desplaza_ke_en_paralelo():
-    # sin deuda: WACC automatico = ke = 0.09 (dentro de [8 %, 11.5 %]) ; con WACC = 0.10 el ke pasa a 0.10 -> 2.07/(0.10-0.035)
+    # sin deuda: WACC automatico = ke = 0.09 (dentro de [8 %, 11.5 %]) ; con WACC = 0.10 el ke pasa a 0.10 -> 2.06/(0.10-0.03)
     e = ent(dividendo_anual=2.0, beta=1.0)
-    assert px(e, "ddm", Par(rf=0.04, erp=0.05, wacc=0.10)) == pytest.approx(2.07 / 0.065, rel=TOL)
+    assert px(e, "ddm", Par(rf=0.04, erp=0.05, wacc=0.10)) == pytest.approx(2.06 / 0.07, rel=TOL)
 
 
 @pytest.mark.parametrize("kw, params, texto", [
@@ -282,12 +282,12 @@ def test_wacc_ponderado_por_estructura_de_capital():
 
 
 def test_wacc_automatico_acotado_y_beta_acotada():
-    # beta_raw 5.0 se descarta a BETA_RAW_MAX = 4.0 y Blume la lleva a 2/3*4+1/3 = 3.0 ; ke = 0.04+3*0.10 = 0.34 -> WACC 11.5 %
+    # beta_raw 5.0 se descarta a BETA_RAW_MAX = 4.0, Blume da 3.0 y se acota a BETA_MAX = 1.85 ; ke = 0.04+1.85*0.10 = 0.225 -> WACC 13.5 %
     alto = fv.calcular_tasas(ent(beta=5.0), Par(rf=0.04, erp=0.10))
-    assert alto["beta"] == pytest.approx(3.0) and alto["wacc"] == fv.WACC_MAX == 0.115
-    # beta_raw 0.1 -> Blume 0.4 ; ke = 0.01+0.4*0.05 = 0.03 -> WACC 8.0 % (piso)
+    assert alto["beta"] == pytest.approx(1.85) and alto["wacc"] == fv.WACC_MAX == 0.135
+    # beta_raw 0.1 -> Blume 0.4 -> acotada a BETA_MIN = 0.65 ; ke = 0.01+0.65*0.05 = 0.0425 -> WACC 7.0 % (piso)
     bajo = fv.calcular_tasas(ent(beta=0.1), Par(rf=0.01, erp=0.05))
-    assert bajo["beta"] == pytest.approx(0.4) and bajo["wacc"] == fv.WACC_MIN == 0.08
+    assert bajo["beta"] == pytest.approx(0.65) and bajo["wacc"] == fv.WACC_MIN == 0.07
     sin_beta = fv.calcular_tasas(ent(), Par())
     assert sin_beta["beta"] == fv.BETA_DEFECTO and "no disponible" in sin_beta["beta_origen"]
 
@@ -494,7 +494,8 @@ def test_desactivar_ddm_y_otros_subconjuntos_cambia_el_valor_justo():
     e = _entradas_ricas()
     p = Par()
     ms = fv.calcular_modelos(e, p)
-    assert all(m["aplicable"] for m in ms), [m["motivo_exclusion"] for m in ms if not m["aplicable"]]
+    orig = set(fv.IDS_MODELOS[:16])       # los 16 historicos: aplicables con estas entradas; los de la ronda de perfiles pueden no tener historia
+    assert all(m["aplicable"] for m in ms if m["id"] in orig), [m["motivo_exclusion"] for m in ms if m["id"] in orig and not m["aplicable"]]
     todos = [m["id"] for m in ms]
     base = fv.agregar_valor_justo(ms, todos, p.margen_seguridad, e.precio)["fair_value"]
     sin_ddm = fv.agregar_valor_justo(ms, [i for i in todos if i != "ddm"], p.margen_seguridad, e.precio)["fair_value"]
@@ -506,7 +507,7 @@ def test_desactivar_ddm_y_otros_subconjuntos_cambia_el_valor_justo():
     px_ = {m["id"]: m["precio_estimado"] for m in ms}
     grupos = {"DCF": [], "M": [], "V": []}
     for i in ag["modelos_usados"]:
-        grupos["DCF" if i.startswith("dcf_") else "M" if i in ("pe", "ev_ebitda", "ev_revenue", "ev_ocf", "pb", "p_fcf") else "V"].append(px_[i])
+        grupos["DCF" if i.startswith("dcf_") else "M" if i in ("pe", "ev_ebitda", "ev_revenue", "ev_ocf", "ev_fcf", "p_s", "p_ffo", "pb", "p_fcf") else "V"].append(px_[i])
     raw = {g: math.sqrt(len(v)) for g, v in grupos.items() if v}      # peso por familia ~ raiz(n usados)
     manual = sum(raw[g] * sum(v) / len(v) for g, v in grupos.items() if v) / sum(raw.values())
     assert sin_ddm == pytest.approx(manual, rel=1e-12) and "ddm" not in ag["modelos_usados"]
@@ -528,7 +529,7 @@ def test_wacc_mayor_baja_los_dcf_y_g_mayor_los_sube():
 def test_valor_justo_atajo_usa_el_margen_de_los_parametros():
     e = _entradas_ricas()
     a = fv.valor_justo(e, Par(margen_seguridad=0.4))
-    assert a["margin_of_safety_price"] == pytest.approx(a["fair_value"] * 0.6) and len(a["modelos"]) == 16
+    assert a["margin_of_safety_price"] == pytest.approx(a["fair_value"] * 0.6) and len(a["modelos"]) == 23
     assert a["precio_actual"] == 100.0
 
 
@@ -636,6 +637,8 @@ def test_extraer_entradas_usa_facts_inyectados_y_no_pide_nada_a_yfinance(monkeyp
 
     class Boom:
         def __getattr__(self, k):
+            if k in ("revenue_estimate", "earnings_estimate"):      # solo el consenso forward (sin red en el test)
+                return None
             pytest.fail(f"no debe tocar el objeto de yfinance ({k})")
     e = fv.extraer_entradas("T", Boom(), _df_precios(), {}, facts=_facts_falsos())
     assert e.fcf_ltm == 100.0
@@ -772,9 +775,9 @@ def test_opciones_barras_dos_series_lineas_y_estados():
     opc = ui_mod.opciones_barras(esc, 100.0, activos)
     medio, pes = opc["series"]
     assert [s_["name"] for s_ in opc["series"]] == ["Escenario Medio", "Escenario Pesimista"]
-    assert all(s_["type"] == "bar" and len(s_["data"]) == 16 for s_ in opc["series"]) and opc["yAxis"]["inverse"] is True
+    assert all(s_["type"] == "bar" and len(s_["data"]) == 23 for s_ in opc["series"]) and opc["yAxis"]["inverse"] is True
     nombres = opc["yAxis"]["data"]
-    assert len(nombres) == 16 and "P/E · no aplica" in nombres and "DDM (dividendos) · desactivado" in nombres
+    assert len(nombres) == 23 and "P/E · no aplica" in nombres and "DDM (dividendos) · desactivado" in nombres
     i_pe, i_ddm, i_dcf = nombres.index("P/E · no aplica"), nombres.index("DDM (dividendos) · desactivado"), 0
     assert medio["data"][i_pe]["value"] is None and pes["data"][i_pe]["value"] is None            # no aplica: sin barra
     d = medio["data"][i_ddm]
@@ -904,9 +907,9 @@ def test_vista_tab_valor_justo_y_controles(cliente, vista):
     from nicegui import ui
     els = list(cliente.elements.values())
     assert [e.props["label"] for e in els if isinstance(e, ui.tab)] == ["Análisis", "Valor Justo", "Watchlist", "Modelo"]
-    assert len(vista.vj_rows) == 16 and set(vista.vj_rows) == set(fv.IDS_MODELOS)
+    assert len(vista.vj_rows) == 23 and set(vista.vj_rows) == set(fv.IDS_MODELOS)
     assert len([e for e in els if isinstance(e, ui.checkbox) and e.text in
-                {m[1] for m in fv.MODELOS}]) == 16
+                {m[1] for m in fv.MODELOS}]) == 23
     assert {e.props.get("data-accion") for e in els} >= {"vj-todos", "vj-dcf", "vj-multiplos", "vj-reset"}
     assert [e.props["data-slider"] for e in els if isinstance(e, ui.slider)] == ["wacc", "g", "mos"]
     sw = next(e for e in els if isinstance(e, ui.switch) and e.text == "Mostrar Valor Justo")
@@ -973,7 +976,8 @@ def test_vista_casillas_estado_y_no_aplicables_deshabilitadas(cliente, df_sintet
     for i in ("dcf_5y_fcf", "epv", "pb"):
         assert v.vj_rows[i]["chk"].enabled is True and v.vj_rows[i]["chk"].value is True
         assert v.vj_rows[i]["estado"].text in ("Activo", "Outlier: excluido del promedio (filtro IQR)")
-    assert set(v.vj_agg["modelos_no_aplicables"]) == {"pe", "graham", "lynch", "ddm"}
+    # + los modelos de la ronda de perfiles sin historia/datos en estas entradas (ev_fcf, p_s, p_ffo)
+    assert {"pe", "graham", "lynch", "ddm"} <= set(v.vj_agg["modelos_no_aplicables"]) <= {"pe", "graham", "lynch", "ddm", "ev_fcf", "p_s", "p_ffo"}
 
 
 def test_vista_casilla_recalcula_kpis_grafico_y_linea(vista):
@@ -1001,16 +1005,17 @@ def test_vista_desactivar_ddm_cambia_el_valor_justo(vista):
 
 def test_vista_botones_todos_solo_dcf_solo_multiplos(cliente, vista):
     _clic(cliente, "vj-dcf")
-    assert [i for i, v in vista.vj_activos.items() if v] == ui_mod.ids_por_familia("DCF") and len(ui_mod.ids_por_familia("DCF")) == 6
+    assert [i for i, v in vista.vj_activos.items() if v] == ui_mod.ids_por_familia("DCF") and len(ui_mod.ids_por_familia("DCF")) == 9
     assert all(vista.vj_rows[i]["chk"].value is (i.startswith("dcf_")) for i in fv.IDS_MODELOS)
     assert set(vista.vj_agg["modelos_usados"]) <= set(ui_mod.ids_por_familia("DCF"))
     fv_dcf = vista.vj_agg["fair_value"]
     _clic(cliente, "vj-multiplos")
-    assert [i for i, v in vista.vj_activos.items() if v] == ["pe", "ev_ebitda", "ev_revenue", "pb", "p_fcf", "ev_ocf"]
+    assert [i for i, v in vista.vj_activos.items() if v] == [i for i in fv.IDS_MODELOS if fv._META[i][2] == "Múltiplos"]
     assert vista.vj_agg["fair_value"] != fv_dcf
     assert all(vista.vj_rows[i]["estado"].text == "Desactivado por usuario" for i in ui_mod.ids_por_familia("DCF"))
     _clic(cliente, "vj-todos")
-    assert all(vista.vj_activos.values()) and all(vista.vj_rows[i]["chk"].value for i in fv.IDS_MODELOS)
+    assert all(vista.vj_activos.values()) and all(vista.vj_rows[i]["chk"].value for i in fv.IDS_MODELOS
+                                                   if i not in vista.vj_agg["modelos_no_aplicables"])
 
 
 def test_vista_sliders_recalculan_y_restablecer_vuelve_al_automatico(cliente, vista):
@@ -1184,7 +1189,7 @@ def test_modelo_seccion_valor_justo_lee_las_constantes_del_codigo(monkeypatch):
     def texto():
         return ui_mod.texto_seccion(next(s for s in ui_mod.contenido_modelo() if s["id"] == "valor_justo"))
     base = texto()
-    for cifra in ("0,15", "0,35", "1,5", "42 %", "15 %", "55 %", "30 %", "3,5 %", "2,5 %", "12,5 %", "2026-11"):
+    for cifra in ("0,15", "0,35", "1,5", "42 %", "15 %", "55 %", "30 %", "3,0 %", "2,5 %", "2026-11"):
         assert cifra in base, cifra
     monkeypatch.setattr(fv, "CV_BAJO", 0.22)
     monkeypatch.setattr(fv, "CV_ALTO", 0.41)
