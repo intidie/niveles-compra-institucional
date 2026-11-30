@@ -64,12 +64,13 @@ def test_beta_de_blume():
     assert t["ke_capm"] == pytest.approx(0.04 + 4.0 / 3.0 * 0.045)  # 0.04 + 0.06 = 0.10
 
 
-def test_wacc_medio_acotado_entre_8_y_11_5_por_ciento():
-    assert (fv.WACC_MIN, fv.WACC_MAX) == (0.08, 0.115)
-    bajo = fv.calcular_tasas(ent(beta=0.5), Par(rf=0.02, erp=0.04))      # ke = 0.02 + 0.6667*0.04 = 4.7 % -> 8 %
-    alto = fv.calcular_tasas(ent(beta=3.0), Par(rf=0.05, erp=0.05))      # ke = 0.05 + 2.3333*0.05 = 16.7 % -> 11.5 %
+def test_wacc_medio_acotado_entre_7_y_13_5_por_ciento():
+    assert (fv.WACC_MIN, fv.WACC_MAX) == (0.07, 0.135)
+    bajo = fv.calcular_tasas(ent(beta=0.5), Par(rf=0.02, erp=0.04))      # ke = 0.02 + 0.6667*0.04 = 4.7 % -> 7 %
+    alto = fv.calcular_tasas(ent(beta=3.0), Par(rf=0.05, erp=0.05))      # Blume 2.33 -> beta 1.85 ; ke = 0.05+1.85*0.05 = 14.25 % -> 13.5 %
     medio = fv.calcular_tasas(ent(beta=1.0), Par(rf=0.05, erp=0.05))     # ke = 10 % (sin deuda) -> sin tope
-    assert bajo["wacc"] == 0.08 and alto["wacc"] == 0.115 and medio["wacc"] == pytest.approx(0.10)
+    assert bajo["wacc"] == 0.07 and alto["wacc"] == 0.135 and medio["wacc"] == pytest.approx(0.10)
+    assert alto["beta"] == pytest.approx(1.85) and any("acotada" in x for x in alto["topes_ke"])
     assert any("acotado" in x for x in bajo["topes_wacc"]) and medio["topes_wacc"] == []
 
 
@@ -82,23 +83,23 @@ def test_wacc_ponderado_por_estructura_de_capital_real_y_kd_despues_de_impuestos
     assert t["wacc_bruto"] == pytest.approx(0.5 * 0.10 + 0.5 * 0.08 * 0.75)
 
 
-def test_wacc_pesimista_es_medio_mas_200pb_con_minimo_12_5():
-    assert fv.WACC_PESIMISTA_SPREAD == 0.02 and fv.WACC_PESIMISTA_MIN == 0.125
+def test_wacc_pesimista_es_medio_mas_200pb_con_minimo_11():
+    assert fv.WACC_PESIMISTA_SPREAD == 0.02 and fv.WACC_PESIMISTA_MIN == 0.11
     e = ent(beta=1.0)
-    # Medio 9 % -> 11 % < 12.5 % -> minimo 12.5 % ; Medio 11.5 % -> 13.5 %
-    for wacc_medio, esperado in ((0.09, 0.125), (0.105, 0.125), (0.115, 0.135), (0.11, 0.13)):
+    # Medio 8 % -> 10 % < 11 % -> minimo 11 % ; Medio 9 % -> 11 % ; Medio 13.5 % -> 15.5 %
+    for wacc_medio, esperado in ((0.08, 0.11), (0.09, 0.11), (0.105, 0.125), (0.135, 0.155)):
         t = fv.calcular_tasas(e, Par(wacc=wacc_medio), "pesimista")
         assert t["wacc"] == pytest.approx(esperado) and t["wacc_medio"] == pytest.approx(wacc_medio)
     # sin override: se deriva del WACC automatico del Medio
     auto = fv.calcular_tasas(e, Par(rf=0.05, erp=0.05))["wacc"]
-    assert fv.calcular_tasas(e, Par(rf=0.05, erp=0.05), "pesimista")["wacc"] == pytest.approx(max(auto + 0.02, 0.125))
-    assert any("mínimo" in x for x in fv.calcular_tasas(e, Par(wacc=0.09), "pesimista")["topes_wacc"])
+    assert fv.calcular_tasas(e, Par(rf=0.05, erp=0.05), "pesimista")["wacc"] == pytest.approx(max(auto + 0.02, 0.11))
+    assert any("mínimo" in x for x in fv.calcular_tasas(e, Par(wacc=0.08), "pesimista")["topes_wacc"])
 
 
 def test_g_terminal_por_escenario():
-    assert fv.G_TERMINAL == {"medio": 0.035, "pesimista": 0.025} and fv.CRECIMIENTO_TERMINAL_DEFECTO == 0.035
+    assert fv.G_TERMINAL == {"medio": 0.030, "pesimista": 0.025} and fv.CRECIMIENTO_TERMINAL_DEFECTO == 0.030
     e = ent()
-    assert fv.calcular_tasas(e, Par())["g"] == 0.035 and fv.calcular_tasas(e, Par(), "pesimista")["g"] == 0.025
+    assert fv.calcular_tasas(e, Par())["g"] == 0.030 and fv.calcular_tasas(e, Par(), "pesimista")["g"] == 0.025
     # el Pesimista nunca supera al Medio vigente: con g = 2 % ambos usan 2 %
     assert fv.calcular_tasas(e, Par(g=0.02), "pesimista")["g"] == 0.02
     assert fv.calcular_tasas(e, Par(g=0.04), "pesimista")["g"] == 0.025
@@ -109,8 +110,8 @@ def test_rf_prioridad_usuario_tnx_respaldo():
     t = fv.calcular_tasas(ent(rf=0.05), Par())
     assert t["rf"] == 0.05 and "TNX" in t["rf_origen"]
     t = fv.calcular_tasas(ent(), Par())
-    assert t["rf"] == fv.RF_DEFECTO == 0.0425 and "respaldo" in t["rf_origen"]
-    assert fv.ERP_DEFECTO == 0.045
+    assert t["rf"] == fv.RF_DEFECTO == 0.042 and "respaldo" in t["rf_origen"]
+    assert fv.ERP_DEFECTO == 0.0475
 
 
 def test_normalizar_tnx_en_puntos_porcentuales_y_rango():
@@ -305,9 +306,9 @@ def test_epv_se_excluye_en_medio_si_los_ingresos_crecen_mas_de_20_por_ciento():
     p = Par(wacc=0.10)
     m = modelo(rapido, "epv", p)
     assert not m["aplicable"] and "25 %" in m["motivo_exclusion"] and "20 %" in m["motivo_exclusion"]
-    # Pesimista: se incluye como piso de crecimiento cero: NOPAT 80 / WACC pesimista 12.5 % = 640 -> 64
+    # Pesimista: se incluye como piso de crecimiento cero: NOPAT 80 / WACC pesimista max(10 %+2 pp, 11 %) = 12 %
     pes = modelo(rapido, "epv", p, "pesimista")
-    assert pes["aplicable"] and pes["precio_estimado"] == pytest.approx(80.0 / 0.125 / 10)
+    assert pes["aplicable"] and pes["precio_estimado"] == pytest.approx(80.0 / 0.12 / 10)
     assert modelo(lento, "epv", p)["aplicable"] and px(lento, "epv", p) == pytest.approx(80.0 / 0.10 / 10)
     # exactamente 20 % no se excluye (umbral estricto)
     assert modelo(ent(hist_ingresos=[100.0, 120.0], **base), "epv", p)["aplicable"]
@@ -317,11 +318,11 @@ def test_epv_se_excluye_en_medio_si_los_ingresos_crecen_mas_de_20_por_ciento():
 def test_ddm_y_lynch_por_escenario():
     e = ent(dividendo_anual=2.0, beta=1.0, eps_ltm=2.0, hist_eps=[100.0, 110.0, 121.0])
     p = Par(rf=0.04, erp=0.05)
-    # DDM Medio: ke 9 %, g 3.5 % -> 2.07/0.055 ; Pesimista: ke 9 %+(12.5 %-9 %... ) se desplaza con el WACC (+0.035)
-    assert px(e, "ddm", p) == pytest.approx(2.0 * 1.035 / (0.09 - 0.035))
+    # DDM Medio: ke 9 %, g 3.0 % -> 2.06/0.06 ; Pesimista: WACC = max(9 %+2 pp, 11 %) = 11 % y ke se desplaza igual
+    assert px(e, "ddm", p) == pytest.approx(2.0 * 1.03 / (0.09 - 0.03))
     tp = fv.calcular_tasas(e, p, "pesimista")
-    assert tp["wacc"] == pytest.approx(0.125) and tp["ke"] == pytest.approx(0.125)       # sin deuda: ke = WACC
-    assert px(e, "ddm", p, "pesimista") == pytest.approx(2.0 * 1.025 / (0.125 - 0.025))
+    assert tp["wacc"] == pytest.approx(0.11) and tp["ke"] == pytest.approx(0.11)       # sin deuda: ke = WACC
+    assert px(e, "ddm", p, "pesimista") == pytest.approx(2.0 * 1.025 / (0.11 - 0.025))
     # Lynch: crecimiento fundamental 10 % -> EPS*10 = 20 en ambos (tope 25 % / 15 % no activo)
     assert px(e, "lynch", p) == pytest.approx(20.0) and px(e, "lynch", p, "pesimista") == pytest.approx(20.0)
     # crecimiento 40 %: Medio topa a 25, Pesimista a 15
@@ -392,9 +393,9 @@ def _entradas_ricas():
 
 def test_calcular_escenarios_estructura_y_sin_escenario_optimista():
     r = fv.calcular_escenarios(_entradas_ricas())
-    assert set(r) == {"medio", "pesimista", "modelos", "supuestos", "escenarios", "aviso", "rango_modelos", "piso_pesimista"}
+    assert set(r) == {"medio", "pesimista", "modelos", "supuestos", "escenarios", "aviso", "rango_modelos", "piso_pesimista", "perfil"}
     assert r["escenarios"] == ("medio", "pesimista") == fv.ESCENARIOS
-    assert len(r["modelos"]) == 16 and [m["id"] for m in r["modelos"]] == list(fv.IDS_MODELOS)
+    assert len(r["modelos"]) == 23 and [m["id"] for m in r["modelos"]] == list(fv.IDS_MODELOS)
     for m in r["modelos"]:
         assert {"id", "nombre", "familia", "aplicable", "motivo", "precio_medio", "precio_pesimista", "activo"} <= set(m)
     assert "optimista" not in json.dumps(r, default=str).lower() and "optimist" not in json.dumps(r, default=str).lower()
@@ -412,8 +413,9 @@ def test_calcular_modelos_y_valor_justo_por_defecto_son_el_escenario_medio():
     r = fv.calcular_escenarios(e)
     assert fv.calcular_modelos(e) == fv.calcular_modelos(e, None, "medio")
     assert [m["precio_estimado"] for m in fv.calcular_modelos(e)] == [m["precio_medio"] for m in r["modelos"]]
-    assert fv.valor_justo(e)["fair_value"] == pytest.approx(r["medio"]["fair_value"])
-    assert fv.valor_justo(e, escenario="pesimista")["fair_value"] == pytest.approx(r["pesimista"]["fair_value"])
+    defecto = fv.perfil_valoracion(e)["modelos_por_defecto"]       # calcular_escenarios usa los activos por defecto del perfil
+    assert fv.valor_justo(e, modelos_activos=defecto)["fair_value"] == pytest.approx(r["medio"]["fair_value"])
+    assert fv.valor_justo(e, modelos_activos=defecto, escenario="pesimista")["fair_value"] == pytest.approx(r["pesimista"]["fair_value"])
 
 
 def test_el_consolidado_cambia_al_desactivar_modelos_en_ambos_escenarios():
@@ -436,7 +438,7 @@ def test_sliders_sobreescriben_el_medio_y_el_pesimista_se_deriva_con_aviso():
     e = _entradas_ricas()
     r = fv.calcular_escenarios(e, Par(wacc=0.10, g=0.03))
     assert r["supuestos"]["medio"]["wacc"] == 0.10 and r["supuestos"]["medio"]["g"] == 0.03
-    assert r["supuestos"]["pesimista"]["wacc"] == pytest.approx(0.125)          # max(10 % + 2 pp, 12.5 %)
+    assert r["supuestos"]["pesimista"]["wacc"] == pytest.approx(0.12)           # max(10 % + 2 pp, 11 %)
     assert r["supuestos"]["pesimista"]["g"] == 0.025 and r["supuestos"]["avisos"] == []
     fuera = fv.calcular_escenarios(e, Par(wacc=0.13, g=0.05))
     assert fuera["supuestos"]["pesimista"]["wacc"] == pytest.approx(0.15)       # deriva del Medio vigente
@@ -594,14 +596,14 @@ def test_serie_estructura_serializable_y_bandas_exactas():
 def test_serie_anclada_al_valor_justo_medio_actual():
     e, df = _serie_sintetica()
     s = fv.serie_valor_justo_historica(e, df, usar_cache=False)
-    actual = fv.valor_justo(e)["fair_value"]
+    actual = fv.valor_justo(e, modelos_activos=fv.perfil_valoracion(e)["modelos_por_defecto"])["fair_value"]
     assert s["fechas"][-1] == str(df.index[-1].date()) and s["valor_justo"][-1] == pytest.approx(actual, rel=1e-6)
     assert s["ancla"]["valor_justo"] == pytest.approx(actual) and s["ancla"]["fecha"] == s["fechas"][-1]
     # la proyeccion arranca exactamente en el ancla
     assert s["proyeccion"]["fechas"][0] == s["fechas"][-1] and s["proyeccion"]["valor_justo"][0] == pytest.approx(actual, rel=1e-6)
     # con otros WACC/g (slider) el ancla sigue al Medio vigente
     s2 = fv.serie_valor_justo_historica(e, df, Par(wacc=0.11, g=0.03), usar_cache=False)
-    assert s2["valor_justo"][-1] == pytest.approx(fv.valor_justo(e, Par(wacc=0.11, g=0.03))["fair_value"], rel=1e-6)
+    assert s2["valor_justo"][-1] == pytest.approx(fv.valor_justo(e, Par(wacc=0.11, g=0.03), fv.perfil_valoracion(e)["modelos_por_defecto"])["fair_value"], rel=1e-6)
     assert s2["valor_justo"][-1] != s["valor_justo"][-1]
 
 
@@ -762,7 +764,7 @@ def test_serie_ultimo_reporte_reciente_reparte_el_tramo_con_el_ancla():
     e, df = _serie_sintetica(fin="2026-01-30")
     e.serie_ttm = e.serie_ttm[:-1]                  # el ultimo cierre disponible: 2025-09-30 (publicado 2025-11-14)
     s = fv.serie_valor_justo_historica(e, df, usar_cache=False)
-    assert s["valor_justo"][-1] == pytest.approx(fv.valor_justo(e)["fair_value"], rel=1e-6)
+    assert s["valor_justo"][-1] == pytest.approx(fv.valor_justo(e, modelos_activos=fv.perfil_valoracion(e)["modelos_por_defecto"])["fair_value"], rel=1e-6)
     ultimo = s["puntos_trimestrales"][-1]
     assert ultimo["fecha_cierre"] == "2025-09-30" and np.isfinite(s["valor_justo"]).all()
 

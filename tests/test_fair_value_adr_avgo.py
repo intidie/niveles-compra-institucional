@@ -281,8 +281,8 @@ def test_ev_ocf_rango_de_cordura_tope_y_no_aplica():
 
 
 def test_ev_ocf_integrado_en_ids_familias_y_escenarios():
-    assert "ev_ocf" in fv.IDS_MODELOS and len(fv.IDS_MODELOS) == 16 and fv.IDS_MODELOS[:15] == fv.IDS_MODELOS[:15]
-    assert fv.IDS_MODELOS[-1] == "ev_ocf" and fv.MODELOS[-1][2] == "Múltiplos"
+    assert "ev_ocf" in fv.IDS_MODELOS and len(fv.IDS_MODELOS) == 23 and fv.IDS_MODELOS.index("ev_ocf") == 15
+    assert fv.MODELOS[15][2] == "Múltiplos"
     assert "ev_ocf" in fv.MODELOS_NO_FINANCIERAS and "ev_ocf" in fv.RANGOS_MULTIPLOS
     assert all("ev_ocf" in v for v in fv.BENCHMARK_SECTORIAL.values())
     r = fv.calcular_escenarios(_entradas_ricas())
@@ -345,7 +345,7 @@ def test_toggles_en_escenarios_cambian_el_consolidado_en_ambos_escenarios():
     sin_ddm = fv.calcular_escenarios(e, modelos_activos=[i for i in fv.IDS_MODELOS if i != "ddm"])
     assert sin_ddm["medio"]["fair_value"] != todos["medio"]["fair_value"]
     assert sin_ddm["pesimista"]["fair_value"] != todos["pesimista"]["fair_value"]
-    assert set(sin_ddm) == {"medio", "pesimista", "modelos", "supuestos", "escenarios", "aviso", "rango_modelos", "piso_pesimista"}
+    assert set(sin_ddm) == {"medio", "pesimista", "modelos", "supuestos", "escenarios", "aviso", "rango_modelos", "piso_pesimista", "perfil"}
     assert sin_ddm["escenarios"] == ("medio", "pesimista") and "optimista" not in json.dumps(sin_ddm, default=str).lower()
 
 
@@ -362,8 +362,10 @@ def test_nvda_sintetico_no_se_mueve_mas_de_5_por_ciento_respecto_al_motor_anteri
                               "pb": [12, 22, 18, 25, 40, 35], "p_fcf": [40, 60, 50, 80, 55, 45]},
               crec_forward_ingresos=0.6, crec_forward_beneficios=0.5)
     r = fv.calcular_escenarios(Ent(**kw))
-    assert abs(r["medio"]["fair_value"] / 115.01110754647091 - 1) < 0.05
-    assert abs(r["pesimista"]["fair_value"] / 48.171916060536496 - 1) < 0.05
+    # tolerancia 8 %: la ronda de perfiles cambio los PARAMETROS (WACC [7, 13.5] %, beta Blume<=1.85, ERP 4.75 %, g∞ 3 %) y agrego
+    # 7 modelos; el cambio explicado queda en +5.6 % (el NVDA real: -5.6 % por el WACC 13.5 %, ver informe)
+    assert abs(r["medio"]["fair_value"] / 115.01110754647091 - 1) < 0.08
+    assert abs(r["pesimista"]["fair_value"] / 48.171916060536496 - 1) < 0.12      # Pesimista: piso de WACC 12.5 % -> 11 %
     # con un EPS forward de hipercrecimiento (r = trailing/forward = 0.56 > 0.55) el P/E NO cambia
     kw2 = dict(kw, eps_trailing_info=9.38, eps_forward=16.6)
     assert fv.calcular_escenarios(Ent(**kw2))["medio"]["fair_value"] == pytest.approx(r["medio"]["fair_value"])
@@ -427,7 +429,8 @@ def _lista_bimodal():
         [_m("lynch", 198.0, "Valor")]
 
 
-def test_iqr_bimodal_no_excluye_media_familia_usa_valla_extrema():
+def test_iqr_bimodal_no_excluye_media_familia_usa_valla_extrema(monkeypatch):
+    monkeypatch.setattr(fv, "DESVIO_MEDIANA_MAX", None)        # aisla la regla del IQR del filtro de +-80 % sobre la mediana
     a = fv.agregar_valor_justo(_lista_bimodal(), None, 0.25, 150.0)
     vals = np.array([m["precio_estimado"] for m in _lista_bimodal()])
     q1, q3 = np.percentile(vals, [25, 75])
@@ -438,7 +441,8 @@ def test_iqr_bimodal_no_excluye_media_familia_usa_valla_extrema():
     assert (fv.MAX_FRAC_OUTLIERS, fv.MAX_FRAC_FAMILIA) == (0.20, 0.50)
 
 
-def test_iqr_outlier_aislado_real_sigue_excluyendose_con_valla_normal():
+def test_iqr_outlier_aislado_real_sigue_excluyendose_con_valla_normal(monkeypatch):
+    monkeypatch.setattr(fv, "DESVIO_MEDIANA_MAX", None)
     lista = [_m(f"m{i}", v, "Múltiplos") for i, v in enumerate([100, 102, 98, 101, 99, 103])] + \
         [_m("d1", 100.0, "DCF"), _m("d2", 1000.0, "DCF"), _m("v1", 101.0, "Valor")]
     a = fv.agregar_valor_justo(lista, None, 0.25, 100.0)

@@ -24,8 +24,11 @@ Abre la aplicación y, en la pestaña **Análisis**, elige un ticker (por ejempl
 **Recalcular**. El botón de estrella guarda el ticker en **tu watchlist**; en la pestaña **Watchlist** el botón Escanear
 calcula solo las acciones de tu lista y las ordena por puntaje. La pestaña **Modelo** explica la metodología.
 
-La pestaña **Valor Justo** calcula 16 modelos de valoración (DCF a 5 y 10 años sobre FCF, EBITDA e ingresos; P/E,
-EV/EBITDA, EV/Ingresos, EV/OCF, P/B, P/FCF; DDM; EPV; Graham; Lynch) con los estados financieros de SEC EDGAR, en **dos
+La pestaña **Valor Justo** calcula una batería de modelos de valoración (DCF a 5 y 10 años sobre FCF, EBITDA e ingresos,
+con perpetuidad o múltiplo de salida; P/E, EV/EBITDA, EV/Ingresos, EV/OCF, EV/FCF, P/B, P/FCF, P/S, P/FFO; DDM; EPV; Graham;
+Lynch; retorno en exceso para bancos). Un **perfil sectorial** (chip «Metodología») decide qué modelos arrancan activos
+(p. ej. sin Graham ni P/B en tecnología, retorno en exceso en bancos, P/FFO en REITs); puedes cambiarlos y «Restaurar
+perfil» vuelve a ellos. Los modelos que se alejan más de ±80 % de la mediana se descartan con los estados financieros de SEC EDGAR, en **dos
 escenarios: Medio y Pesimista** (no hay optimista). El consolidado pondera cada familia (DCF, Múltiplos, Valor /
 Dividendos) según cuántos modelos aporta, con rendimientos decrecientes (raíz del número de modelos, tope 9, mínimo
 10 %); la tarjeta muestra los pesos reales del ticker. El P/E mezcla el EPS forward solo cuando el EPS contable está muy
