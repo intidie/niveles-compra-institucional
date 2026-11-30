@@ -18,6 +18,16 @@ watchlist personalizada se guarda en `%APPDATA%\NivelesInstitucionales`.
 
 > No es asesoría financiera. El ranking organiza candidatos; no predice retornos (ver la pestaña **Modelo**).
 
+**Método InvestingPro (por defecto) o motor propio.** La tarjeta Valor Justo tiene un selector «Método». Por defecto
+reproduce el Fair Value de **InvestingPro** a partir de la metodología pública de Finbox: media SIMPLE de sus modelos
+(múltiplos con el múltiplo medio de propio, pares y sector; DCF a 5 y 10 años con salida por EBITDA, ingresos o
+crecimiento; DDM; P/FFO en REITs; EPV desmarcado), excluyendo los que valen más de 2× o menos de 0,4× el precio (se pueden
+volver a marcar en el desplegable, que imita el de InvestingPro). Finbox no publica sus pares, su prima de riesgo ni su g,
+así que las cifras no coincidirán exactamente. «Motor propio» usa los pesos por familia, los perfiles y los escenarios
+descritos arriba; la elección se recuerda por ticker. En Análisis, la **línea azul escalonada** muestra el valor justo
+histórico del método elegido (reconstrucción ilustrativa; pares, consenso y WACC no son point-in-time) con un punto en
+el valor de hoy (interruptor «Valor justo histórico»).
+
 **Régimen de Weinstein (contexto, no una señal).** La pestaña Análisis muestra la etapa de la acción (1 base, 2 avance,
 3 techo, 4 declive, por la media de 30 semanas y su pendiente) y la fuerza relativa de Mansfield frente al S&P 500, con un
 chip de color; el gráfico dibuja la media de 30 semanas y un fondo tenue por etapa (interruptor **Mostrar régimen**). El

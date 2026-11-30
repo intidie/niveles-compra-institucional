@@ -297,6 +297,13 @@
       color: T.color_sma30 || T.muted, lineWidth: 2, priceLineVisible: false, lastValueVisible: false,
       crosshairMarkerVisible: false, visible: false
     });
+    // valor justo historico (azul, escalonado, como InvestingPro); autoescala incluida al estar visible
+    st.fvh = st.chart.addSeries(LC.LineSeries, {
+      color: T.color_fv_hist || T.acento_txt, lineWidth: 2, lineType: LC.LineType.WithSteps, priceLineVisible: false,
+      lastValueVisible: false, crosshairMarkerVisible: true, visible: false
+    });
+    st.fvhMarcas = LC.createSeriesMarkers ? LC.createSeriesMarkers(st.fvh, []) : null;
+    st.fvhClave = null;
     st.overlay = crearOverlay(st);
     st.velas.attachPrimitive(st.overlay);
     st.lineas = [];
@@ -363,6 +370,8 @@
     chip('■', T.vela_alza, 'Precio');
     if (d.tiene_sma) chip('┈', T.muted, 'SMA 200D');
     if (o && o.regimen && d.regimen) chip('━', T.color_sma30 || T.muted, 'SMA 30 sem. · fondo = etapa Weinstein');
+    if (o && o.vj_hist) { chip('━', T.color_fv_hist || T.acento_txt, 'Valor justo histórico (ilustrativo)');
+      c.lastChild.title = o.vj_hist.nota || ''; c.lastChild.setAttribute('data-ng', 'leyenda-vj-hist'); }
     if (d.form4 && d.form4.length) chip('▲', T.color_form4, 'Compra insider Form 4 (P) x' + d.form4.length);
     if (d.q13 && d.q13.length) chip('◆', T.color_13f, 'Acumulación 13F x' + d.q13.length);
     if (o && o.anclas && o.anclas.length) chip('┈', T.color_valoracion, 'Valoración (DCF / P/E)');
@@ -413,6 +422,17 @@
     }
     if (m.overlays || m.datos) {
       m.overlays = false;
+      var vh = (o && d && !d.vacio) ? o.vj_hist : null, cvh = vh ? vh.clave : null;
+      if (cvh !== st.fvhClave || m.fvhForzar) {
+        st.fvhClave = cvh;
+        var pts = [];
+        if (vh) for (var k = 0; k < vh.t.length; k++) pts.push({ time: vh.t[k], value: vh.v[k] });
+        st.fvh.setData(pts);
+        st.nfvh = pts.length;
+        if (st.fvhMarcas) st.fvhMarcas.setMarkers(vh ? [{ time: vh.ultimo.t, position: 'inBar', shape: 'circle',
+          color: T.color_fv_hist || T.acento_txt, text: vh.ultimo.etiqueta || '', size: 1.2 }] : []);
+      }
+      st.fvh.applyOptions({ visible: !!vh });
       (st.lineas || []).forEach(function (l) { try { st.velas.removePriceLine(l); } catch (e) { /* ya quitada */ } });
       st.lineas = [];
       if (o && d && !d.vacio) {
@@ -458,6 +478,8 @@
     }
     var sv = p.seriesData && p.seriesData.get(st.sma);
     if (sv && sv.value !== undefined) lin.push(['m', 'SMA 200D ' + usd(sv.value)]);
+    var fh = p.seriesData && st.fvh && st.fvh.options().visible ? p.seriesData.get(st.fvh) : null;
+    if (fh && fh.value !== undefined) lin.push(['m', 'Valor justo histórico ' + usd(fh.value) + ' (ilustrativo, no point-in-time)']);
     (st.hits || []).forEach(function (h) { if (Math.abs(h.x - x) <= h.r && Math.abs(h.y - y) <= h.r) lin.push(['t', h.txt]); });
     var precio = st.velas.coordinateToPrice(y);
     if (precio !== null) {
@@ -521,7 +543,9 @@
       vp: d.vp && d.vp.p ? d.vp.p.length : 0, vj: o.vj ? o.vj.etiqueta : null, lineas: (st.lineas || []).length,
       rotulos: st.rotulos || [], marcas: (st.hits || []).length, errores: ERR.length, titulo: o.titulo || null,
       regimen: !!o.regimen, sma30: st.n30 || 0, sma30Visible: !!(st.sma30 && st.sma30.options().visible),
-      bandasEtapa: d.regimen && d.regimen.bandas ? d.regimen.bandas.length : 0
+      bandasEtapa: d.regimen && d.regimen.bandas ? d.regimen.bandas.length : 0,
+      fvh: st.nfvh || 0, fvhVisible: !!(st.fvh && st.fvh.options().visible),
+      fvhUltimo: o.vj_hist ? o.vj_hist.ultimo : null, fvhNota: o.vj_hist ? o.vj_hist.nota : null
     };
   }
   window.NivelesGrafico = { actualizar: actualizar, ajustar: ajustar, zoom: zoom, estado: estado, _reg: REG };
