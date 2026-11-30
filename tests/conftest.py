@@ -47,3 +47,12 @@ def _benchmark_sin_red(monkeypatch):
     """``main.analizar_ticker`` calcula el regimen con el benchmark del RS: en los tests nunca se descarga (sintetico)."""
     import main
     monkeypatch.setattr(main, "_benchmark", benchmark_sintetico)
+
+
+@pytest.fixture(autouse=True)
+def _valor_justo_motor_propio_por_defecto(monkeypatch):
+    """La app arranca en modo InvestingPro (``app_ui.VJ_METODO_DEFECTO = "ip"``), que consulta pares en yfinance. Las
+    pruebas del motor propio fijan el modo propio; las del modo InvestingPro (test_valor_justo_modo_ip.py) lo
+    restauran a "ip" con un ``calcular_escenarios_ip`` simulado."""
+    import app_ui
+    monkeypatch.setattr(app_ui, "VJ_METODO_DEFECTO", "propio")

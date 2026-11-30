@@ -132,6 +132,7 @@ VJ_CIAN, VJ_MAGENTA = "#22d3ee", "#e879f9"   # bandas del grafico historico: +10
 LINEA_PRECIO_TENUE = "rgba(240,246,252,0.38)"   # marca vertical del precio que atraviesa las 3 pistas de rango
 # Regimen de Weinstein: fondo del chip por etapa (texto blanco >= 4.5:1; la 3 ambar lleva TXT_SOBRE_AVISO) y SMA30
 ETAPA_1_BG, ETAPA_2_BG, ETAPA_3_BG, ETAPA_4_BG = "#3d5a80", "#1a7f37", "#f2c037", "#b42318"
+COLOR_FV_HIST = "#4493f8"               # valor justo historico en Analisis (azul, como InvestingPro)
 COLOR_SMA30 = "#2dd4bf"                 # SMA de 30 semanas en el grafico (turquesa: distinta de valoracion, 13F y precio)
 # =================================== FIN PALETA ===================================
 
@@ -277,6 +278,8 @@ AYUDAS: dict[str, str] = {
            "cobertura de la Confiabilidad baja. Requiere Recalcular.",
     "valor_justo": "Dibuja en el gráfico de Análisis una línea con el valor justo consolidado de los modelos activos "
                    "(pestaña Valor Justo). Activado por defecto. Es una estimación con supuestos, no un precio objetivo.",
+    "valor_justo_hist": "Línea azul escalonada con el valor justo a lo largo del tiempo (método activo de la pestaña Valor "
+                        "Justo) y un punto en el valor de hoy. Reconstrucción ilustrativa: no es point-in-time.",
     "regimen": "Dibuja en el gráfico la media de 30 semanas y un fondo tenue por etapa de Weinstein (1 base, 2 avance, "
                "3 techo, 4 declive). Es contexto descriptivo: la validación fuera de muestra no mostró que filtrar por etapa "
                "mejore las entradas.",
@@ -693,7 +696,7 @@ def tema_grafico() -> dict[str, Any]:
             "muted": p["MUTED"], "blanco": p["BLANCO"], "vela_alza": p["VELA_ALZA"], "vela_baja": p["VELA_BAJA"],
             "color_13f": p["COLOR_13F"], "color_form4": p["COLOR_FORM4"], "color_valoracion": p["COLOR_VALORACION"],
             "color_precio": p["COLOR_PRECIO"], "color_hvn": p["COLOR_HVN"], "color_barra_vp": p["COLOR_BARRA_VP"],
-            "color_fair_value": p["COLOR_FAIR_VALUE"], "acento_txt": p["ACENTO_TXT"], "color_sma30": p["COLOR_SMA30"],
+            "color_fair_value": p["COLOR_FAIR_VALUE"], "acento_txt": p["ACENTO_TXT"], "color_sma30": p["COLOR_SMA30"], "color_fv_hist": p["COLOR_FV_HIST"],
             "etapas": {str(k): p[f"ETAPA_{k}_BG"] for k in (1, 2, 3, 4)},
             "niveles": {str(k): v for k, v in COLORES_NIVEL.items()}}
 
@@ -903,14 +906,16 @@ def linea_valor_justo(vj: dict | None, precio: float) -> dict | None:
 
 def overlays_grafico(datos: dict | None, ticker: str, zonas: list[dict] | None, precio_actual: float | None,
                      anclas_val: list[dict] | None = None, nivel_seleccionado: int | None = None,
-                     subtitulo: str | None = None, valor_justo: dict | None = None, regimen: bool = True) -> dict:
+                     subtitulo: str | None = None, valor_justo: dict | None = None, regimen: bool = True,
+                     vj_hist: dict | None = None) -> dict:
     """Parte LIGERA del grafico (cambia con toggles, seleccion de fila, capital y valor justo): bandas, anclas, precio,
     linea de valor justo medio y titulo. ``extras`` = precios que la escala debe poder incluir (zonas, valor justo, precio,
     anclas). Con ``datos`` vacio/None devuelve solo el titulo."""
     base = f"{ticker} - Mapa de niveles institucionales" if ticker and ticker != "-" else "Mapa de niveles institucionales"
     titulo = base + (f"  |  {subtitulo}" if subtitulo else "")
     if not datos or datos.get("vacio") or not datos.get("rango"):
-        return {"titulo": titulo, "zonas": [], "anclas": [], "precio": None, "vj": None, "extras": [], "regimen": False}
+        return {"titulo": titulo, "zonas": [], "anclas": [], "precio": None, "vj": None, "extras": [], "regimen": False,
+                "vj_hist": None}
     px = _num(precio_actual)
     if px is None:
         px = float(datos["c"][-1])
@@ -921,7 +926,7 @@ def overlays_grafico(datos: dict | None, ticker: str, zonas: list[dict] | None, 
     if vj and not vj["fuera_de_rango"]:
         extras.append(vj["precio"])
     return {"titulo": titulo, "zonas": bandas, "anclas": anclas, "precio": round(px, 4), "vj": vj, "extras": extras,
-            "regimen": bool(regimen and datos.get("regimen"))}
+            "regimen": bool(regimen and datos.get("regimen")), "vj_hist": vj_hist}
 
 
 def regimen_json(serie_semanal: list[dict] | None, d: pd.DataFrame) -> dict | None:
@@ -956,6 +961,46 @@ def regimen_json(serie_semanal: list[dict] | None, d: pd.DataFrame) -> dict | No
     if not any(v is not None for v in sma) and not bandas:
         return None
     return {"sma": sma, "bandas": bandas}
+
+
+NOTA_VJ_HIST = ("Valor justo histórico (reconstrucción ilustrativa con el método actual; pares, consenso y WACC no son "
+                "point-in-time)")
+
+
+def linea_vj_historica(serie: dict | None, datos: dict | None, etiqueta_ultimo: bool = True,
+                       metodo: str | None = None) -> dict | None:
+    """Linea ESCALONADA del valor justo historico para el grafico de Analisis (parte LIGERA del payload).
+
+    Cada punto de ``serie`` (fechas ISO + ``valor_justo``) se lleva a la primera vela >= su fecha (el valor rige desde
+    ahi); se quitan los nulos, se dejan solo los cambios de valor (escalones) y siempre el ultimo punto, que lleva el
+    marcador redondo. ``etiqueta_ultimo`` False cuando la linea horizontal «Fair Value Medio» ya rotula el valor de hoy
+    (sin etiquetas duplicadas). None sin datos."""
+    if not serie or not datos or datos.get("vacio") or not datos.get("t"):
+        return None
+    fechas, vals = list(serie.get("fechas") or []), list(serie.get("valor_justo") or [])
+    if not fechas:
+        return None
+    t_velas = np.asarray(datos["t"], dtype=np.int64)
+    t_pts = np.asarray(_segundos(pd.to_datetime([str(f)[:10] for f in fechas])), dtype=np.int64)
+    pos = np.searchsorted(t_velas, t_pts, side="left")
+    puntos: dict[int, float] = {}
+    for k, v in zip(pos, vals):
+        v = _num(v)
+        if v is None or v <= 0 or k >= len(t_velas):
+            continue
+        puntos[int(t_velas[k])] = round(v, 2)                 # varios puntos en la misma vela: gana el ultimo
+    if not puntos:
+        return None
+    ts = sorted(puntos)
+    t_out, v_out = [], []
+    for i, t in enumerate(ts):
+        if i == 0 or puntos[t] != v_out[-1] or i == len(ts) - 1:
+            t_out.append(t)
+            v_out.append(puntos[t])
+    ult = v_out[-1]
+    return {"t": t_out, "v": v_out, "ultimo": {"t": t_out[-1], "v": ult,
+                                                 "etiqueta": f"Fair Value ${ult:,.2f}" if etiqueta_ultimo else ""},
+            "nota": NOTA_VJ_HIST, "metodo": metodo, "clave": f"{metodo}|{len(t_out)}|{t_out[0]}|{t_out[-1]}|{ult}"}
 
 
 def huella_datos(ticker: str | None, df: Any, form4: Any, r13f: Any, anios: int | None) -> tuple:
@@ -1075,6 +1120,165 @@ def ids_por_familia(familia: str) -> list[str]:
     return [i for i, _, f in fv.MODELOS if f == familia]
 
 
+# --- Modo InvestingPro (Finbox): reproduccion de su metodologia publica (src/levels/fair_value_ip.py) -----------------
+VJ_METODOS = {"ip": "InvestingPro (Finbox)", "propio": "Motor propio"}
+VJ_METODO_DEFECTO = "ip"          # el usuario compara con InvestingPro: es el metodo por defecto
+METODO_IP = "promedio_simple_investingpro"
+IP_OUTLIER_ALTO, IP_OUTLIER_BAJO = 2.0, 0.4   # respaldo si el modulo no los expone (metodologia publica de Finbox)
+AVISO_IP = ("Reproducción a partir de la metodología PÚBLICA de InvestingPro (Finbox): media simple de los modelos, "
+            "excluyendo los que valen más de 2× o menos de 0,4× el precio. Finbox no publica sus pares, su prima de riesgo "
+            "ni su g por defecto, así que las cifras no coincidirán exactamente con las de InvestingPro.")
+_MODULO_IP: dict[str, Any] = {}
+
+
+def modulo_ip() -> Any:
+    """``src.levels.fair_value_ip`` o None si aun no existe o falla al importar (se reintenta si cambia el archivo)."""
+    ruta = userdata.recurso("src", "levels", "fair_value_ip.py")
+    try:
+        mt = os.path.getmtime(ruta)
+    except OSError:
+        mt = None
+    if _MODULO_IP.get("mtime") == mt and "mod" in _MODULO_IP:
+        return _MODULO_IP["mod"]
+    mod, err = None, None
+    try:
+        import importlib
+        mod = importlib.import_module("src.levels.fair_value_ip")
+        if mt is not None and _MODULO_IP.get("mtime") not in (None, mt):
+            mod = importlib.reload(mod)
+        if not hasattr(mod, "calcular_escenarios_ip"):
+            mod, err = None, "fair_value_ip no define calcular_escenarios_ip"
+    except Exception as e:  # noqa: BLE001
+        mod, err = None, f"{type(e).__name__}: {e}"
+    _MODULO_IP.update(mtime=mt, mod=mod, error=err)
+    return mod
+
+
+def error_modulo_ip() -> str | None:
+    return _MODULO_IP.get("error") or (None if _MODULO_IP.get("mod") else "módulo fair_value_ip no disponible")
+
+
+def umbrales_outlier_ip(mod: Any = None) -> tuple[float, float]:
+    """(alto, bajo): excluido si el modelo vale > alto x precio o < bajo x precio (constantes del modulo si existen)."""
+    mod = mod if mod is not None else _MODULO_IP.get("mod")
+    alto = _num(getattr(mod, "OUTLIER_ALTO", None) or getattr(mod, "OUTLIER_MAX_X", None)) or IP_OUTLIER_ALTO
+    bajo = _num(getattr(mod, "OUTLIER_BAJO", None) or getattr(mod, "OUTLIER_MIN_X", None)) or IP_OUTLIER_BAJO
+    return alto, bajo
+
+
+def calcular_ip(entradas: Any, ticker: str | None, params: Any, activos: list[str] | None, margen: float | None,
+                precio: float | None, reactivar: list[str] | None = None) -> dict:
+    """``fair_value_ip.calcular_escenarios_ip`` (consulta pares y consenso en yfinance con cache: llamar FUERA del hilo de
+    eventos). ``reactivar`` = outliers por precio que el usuario vuelve a marcar. Lanza si el modulo no existe o la respuesta
+    no tiene el formato de ``calcular_escenarios``."""
+    mod = modulo_ip()
+    if mod is None:
+        raise RuntimeError(error_modulo_ip() or "módulo fair_value_ip no disponible")
+    import inspect as _insp
+    tk_obj = None
+    if ticker:
+        try:
+            import yfinance as yf
+            tk_obj = yf.Ticker(ticker)          # perezoso: la red solo se usa dentro del motor (pares / consenso)
+        except Exception:  # noqa: BLE001
+            tk_obj = None
+    kw = {"ticker": ticker, "tk_obj": tk_obj, "params": params, "modelos_activos": activos, "margen_seguridad": margen,
+          "precio_actual": precio, "reactivar_outliers": list(reactivar or [])}
+    acepta = _insp.signature(mod.calcular_escenarios_ip).parameters
+    if not any(p_.kind == p_.VAR_KEYWORD for p_ in acepta.values()):
+        kw = {k: v for k, v in kw.items() if k in acepta}
+    esc = mod.calcular_escenarios_ip(entradas, **kw)
+    if not isinstance(esc, dict) or "medio" not in esc or "modelos" not in esc:
+        raise RuntimeError("respuesta de calcular_escenarios_ip sin 'medio' / 'modelos'")
+    return esc
+
+
+def ip_admite_params() -> bool:
+    """True si ``calcular_escenarios_ip`` recibe ``params`` (el motor IP toma el WACC y el margen de los sliders; g no)."""
+    mod = _MODULO_IP.get("mod")
+    if mod is None:
+        return False
+    import inspect as _insp
+    return "params" in _insp.signature(mod.calcular_escenarios_ip).parameters
+
+
+def marcados_ip(esc: dict | None) -> dict[str, bool]:
+    """Casillas del modo IP = modelos que entran en la media simple (``medio.modelos_usados``); sin esa clave, activo por
+    defecto, aplicable y no excluido por precio."""
+    usados = ((esc or {}).get("medio") or {}).get("modelos_usados")
+    out = {}
+    for m in (esc or {}).get("modelos") or []:
+        if usados is not None:
+            out[m["id"]] = m["id"] in usados
+        else:
+            out[m["id"]] = (bool(m.get("activo", m.get("activo_por_defecto", True))) and not m.get("outlier_precio")
+                            and bool(m.get("aplicable", True)))
+    return out
+
+
+activos_por_defecto_ip = marcados_ip   # con modelos_activos=None, las casillas de InvestingPro
+
+
+def argumentos_ip(marcados: dict[str, bool] | None, esc: dict | None, precio: float | None,
+                  alto: float = IP_OUTLIER_ALTO, bajo: float = IP_OUTLIER_BAJO) -> tuple[list[str] | None, list[str]]:
+    """(``modelos_activos``, ``reactivar_outliers``) para el motor IP desde las casillas del usuario: None = las de
+    InvestingPro. Los excluidos por precio siguen en ``modelos_activos`` (el motor los aparta) salvo que el usuario los
+    marque, en cuyo caso van tambien en ``reactivar``."""
+    if marcados is None:
+        return None, []
+    fuera = {m["id"] for m in (esc or {}).get("modelos") or [] if fuera_de_banda_ip(m, precio, alto, bajo)}
+    activos = sorted({i for i, v in marcados.items() if v} | fuera)
+    reactivar = sorted(i for i, v in marcados.items() if v and i in fuera)
+    return activos, reactivar
+
+
+def fuera_de_banda_ip(m: dict, precio: float | None, alto: float = IP_OUTLIER_ALTO, bajo: float = IP_OUTLIER_BAJO) -> bool:
+    """True si el modelo vale mas de ``alto`` x precio o menos de ``bajo`` x precio (o el motor lo marco como outlier)."""
+    v, px = _num(m.get("precio_medio")), _num(precio)
+    if m.get("outlier_precio"):
+        return True
+    return bool(v and px and (v > alto * px or v < bajo * px))
+
+
+def estado_modelo_ip(m: dict, marcado: bool, precio: float | None, alto: float = IP_OUTLIER_ALTO,
+                     bajo: float = IP_OUTLIER_BAJO) -> tuple[str, str]:
+    """(clave, texto) del estado de un modelo en modo InvestingPro: no aplica > excluido por precio > desactivado por
+    defecto (EPV) > desactivado por usuario; marcado = incluido en la media simple."""
+    if not m.get("aplicable", True):
+        return "no_aplica", f"No aplica: {m.get('motivo') or 'sin datos'}"
+    v, px = _num(m.get("precio_medio")), _num(precio)
+    lado = (f">{_es(alto, 0)}×" if v > px else f"<{_es(bajo, 1)}×") if (v and px) else f">{_es(alto, 0)}× / <{_es(bajo, 1)}×"
+    fuera = fuera_de_banda_ip(m, precio, alto, bajo)
+    if marcado:
+        return ("activo", "Incluido en la media" + (f" (reactivado por ti; InvestingPro lo excluye por {lado} el precio)"
+                                                    if fuera else ""))
+    if m.get("activo_por_defecto") is False:
+        return "desactivado_perfil", "Desactivado por defecto" + (f": {m['motivo_perfil']}" if m.get("motivo_perfil") else
+                                                                  " (como en InvestingPro)")
+    if fuera:
+        return "outlier", f"Excluido: {lado} el precio (regla de InvestingPro)"
+    return "desactivado", NOMBRES_ESTADO["desactivado"]
+
+
+def serie_ip_para_ui(serie_ip: dict | None, df: Any) -> dict | None:
+    """Serie historica IP (``{fechas, valor_justo, n_modelos, notas}``, escalonada) al formato de la grafica compacta:
+    precio de cierre en cada fecha y el ultimo punto como ancla. None si no hay puntos."""
+    if not serie_ip or not serie_ip.get("fechas"):
+        return None
+    fechas = [str(f)[:10] for f in serie_ip["fechas"]]
+    vj = [_num(v) for v in serie_ip.get("valor_justo") or []][:len(fechas)]
+    precio: list[float | None] = [None] * len(fechas)
+    if df_valido(df):
+        c = pd.Series(pd.to_numeric(df["Close"], errors="coerce").values, index=_naive_idx(df.index).normalize())
+        c = c[~c.index.duplicated(keep="last")].sort_index()
+        pos = c.index.searchsorted(pd.to_datetime(fechas), side="right") - 1
+        precio = [None if k < 0 else _r(c.iloc[k], 4) for k in pos]
+    ult = next(((f, v) for f, v in zip(reversed(fechas), reversed(vj)) if v is not None), None)
+    return {"fechas": fechas, "valor_justo": vj, "precio": precio, "puntos_trimestrales": [], "bandas": {},
+            "proyeccion": {}, "ancla": {"fecha": ult[0], "valor_justo": ult[1]} if ult else None,
+            "notas": list(serie_ip.get("notas") or []), "n_modelos": serie_ip.get("n_modelos"), "escalonada": True}
+
+
 # --- Perfil sectorial del motor (enrutador): modelos por defecto, motivos y chip de metodologia ------------------------
 def perfil_de(esc: dict | None) -> dict | None:
     """``esc["perfil"]`` normalizado (``id``, ``nombre``, ``descripcion``, ``modelos_por_defecto``,
@@ -1186,6 +1390,28 @@ def sanear_serie(serie: dict | None) -> tuple[dict | None, int]:
                f"{len(malos)} punto(s) de la serie se omiten del gráfico: el valor justo difería más de {SERIE_RATIO_MAX:.0f}x "
                "del precio de ese día (probable dato por acción erróneo en un reporte antiguo de SEC EDGAR)."]}
     return out, len(malos)
+
+
+def calcular_serie_ip(entradas: Any, df: Any, ticker: str | None, activos: list[str] | None, anios: int | None,
+                      params: Any = None) -> dict:
+    """Serie historica del Fair Value del modo InvestingPro (``fair_value_ip.serie_fair_value_ip_historica``, escalonada)
+    adaptada a la grafica (``serie_ip_para_ui``). Nunca lanza; sin la funcion devuelve una serie vacia con nota."""
+    vacia = {"fechas": [], "valor_justo": [], "precio": [], "bandas": {}, "proyeccion": {}, "ancla": None}
+    mod = modulo_ip()
+    fn = getattr(mod, "serie_fair_value_ip_historica", None)
+    if fn is None:
+        return {**vacia, "notas": ["El motor InvestingPro aún no ofrece serie histórica."], "error": True}
+    try:
+        import inspect as _insp
+        kw = {"ticker": ticker, "modelos_activos": activos, "anios": anios, "params": params}
+        acepta = _insp.signature(fn).parameters
+        if not any(p_.kind == p_.VAR_KEYWORD for p_ in acepta.values()):
+            kw = {k: v for k, v in kw.items() if k in acepta}
+        s_ip = fn(entradas, df, **kw)
+    except Exception as e:  # noqa: BLE001
+        return {**vacia, "notas": [f"No se pudo construir la serie InvestingPro: {type(e).__name__}: {e}"], "error": True}
+    out = serie_ip_para_ui(s_ip, df)
+    return out or {**vacia, "notas": list((s_ip or {}).get("notas") or ["Sin puntos históricos InvestingPro."])}
 
 
 def calcular_serie(entradas: Any, df: Any, params: "fv.ParametrosValoracion", activos: list[str], anios: int | None) -> dict:
@@ -1374,7 +1600,7 @@ def opciones_barras(esc: dict | None, precio: float | None = None, activos: dict
         nombres.append(nombre)
         for clave, agg, col in (("medio", med, VJ_ACTIVO), ("pesimista", pes, VJ_PESIMISTA)):
             v = _num(m.get(f"precio_{clave}"))
-            if v is None or not m.get(f"aplicable_{clave}"):
+            if v is None or not m.get(f"aplicable_{clave}", m.get("aplicable")):
                 datos[clave].append({"value": None})
                 continue
             outlier = m["id"] in (agg.get("modelos_outlier") or [])
@@ -1504,7 +1730,7 @@ def rango_modelos(esc: dict | None) -> dict:
     return {"min": min(vals), "max": max(vals), "n": len(vals)}
 
 
-def resumen_tarjeta(esc: dict | None, precio: float | None, margen: float | None = None) -> dict:
+def resumen_tarjeta(esc: dict | None, precio: float | None, margen: float | None = None, ip: bool = False) -> dict:
     """Los 4 KPIs de la tarjeta (todo del Escenario Medio y del motor; nada inventado):
 
     - ``fair`` y ``mos`` (precio con el margen de seguridad vigente del slider);
@@ -1524,7 +1750,8 @@ def resumen_tarjeta(esc: dict | None, precio: float | None, margen: float | None
             "upside_pct": up, "clase_up": "vj-up-nd" if up is None else ("vj-up-pos" if up >= 0 else "vj-up-neg"),
             "diag": dx, "debil": bool(dx["debil"]),
             "incertidumbre": med.get("incertidumbre") if fair is not None else None, "cv": _num(med.get("cv")),
-            "n_usados": med.get("n_usados"), "piso": _f_pos(pes.get("fair_value")), "techo": rm["max"], "n_rango": rm["n"],
+            "n_usados": med.get("n_usados"), "piso": rm["min"] if ip else _f_pos(pes.get("fair_value")), "techo": rm["max"],
+            "n_rango": rm["n"],
             "upside_piso_pct": _num(pes.get("upside_pct"))}
 
 
@@ -1563,7 +1790,7 @@ def _intervalo(pos: float, ancla: str, w: float = PISTA_ANCHO_CIFRA_PCT) -> tupl
 
 
 def datos_pistas(esc: dict | None, precio: float | None, entradas: dict | None = None, df: Any = None,
-                 res: dict | None = None, n_activos: int | None = None) -> dict:
+                 res: dict | None = None, n_activos: int | None = None, ip: bool = False) -> dict:
     """Las 3 pistas de rango (Mercado 52 semanas, Objetivos de analistas, Modelos de valoracion) en una ESCALA COMUN.
 
     Devuelve ``{"escala": (lo, hi) | None, "precio": px, "precio_pct": %, "pistas": [...]}``; cada pista trae ``id``,
@@ -1577,6 +1804,8 @@ def datos_pistas(esc: dict | None, precio: float | None, entradas: dict | None =
     rm = rango_modelos(esc)
     piso = _f_pos(((esc or {}).get("pesimista") or {}).get("fair_value"))
     fair = _f_pos(med.get("fair_value"))
+    if ip:                       # InvestingPro: el rango de los modelos es min-max de los usados (sin piso Pesimista)
+        piso = None
     lo_mod = min(v for v in (piso, rm["min"]) if v is not None) if (piso or rm["min"]) else None
     n_act = rm["n"] if n_activos is None else n_activos
     pistas = [
@@ -1589,7 +1818,9 @@ def datos_pistas(esc: dict | None, precio: float | None, entradas: dict | None =
          "min": an["bajo"] if an else None, "max": an["alto"] if an else None, "marca": an["medio"] if an else None,
          "nombre_marca": "Objetivo medio", "color": "analistas", "vacio": None if an else "Sin cobertura de analistas"},
         {"id": "modelos", "titulo": "Modelos de Valoración",
-         "subtitulo": (f"{n_act} modelo{'s' if n_act != 1 else ''} activo{'s' if n_act != 1 else ''}"
+         "subtitulo": (f"{rm['n']} modelo{'s' if rm['n'] != 1 else ''} usado{'s' if rm['n'] != 1 else ''} (media simple)"
+                       if ip else
+                       f"{n_act} modelo{'s' if n_act != 1 else ''} activo{'s' if n_act != 1 else ''}"
                        + (f" · {rm['n']} usados" if rm["n"] != n_act else "")),
          "min": lo_mod, "max": rm["max"] if rm["max"] is not None else fair, "marca": fair,
          "nombre_marca": "Valor justo Medio", "color": "modelos",
@@ -1673,9 +1904,34 @@ def html_pista(pista: dict, precio_pct: float | None) -> str:
     return "".join(partes)
 
 
+def texto_metodo_ip() -> list[str]:
+    """La metodologia de InvestingPro (Finbox) y su diferencia con el motor propio, en lenguaje simple (constantes del modulo
+    IP si existe; si no, las de su metodologia publica)."""
+    mod = modulo_ip()
+    alto, bajo = umbrales_outlier_ip(mod)
+    nombres = [n for _i, n, _f in getattr(mod, "MODELOS_IP", ())]
+    n_pares = getattr(mod, "N_PARES", None)
+    return [
+        "Método InvestingPro (por defecto): reproduce el Fair Value de InvestingPro a partir de la metodología PÚBLICA de "
+        "Finbox, su proveedor. El valor justo es la MEDIA SIMPLE de los modelos marcados: sin pesos por familia, sin filtro "
+        f"IQR. Un modelo queda fuera si vale más de {_es(alto, 0)}× o menos de {_es(bajo, 1)}× el precio (puedes volver a "
+        "marcarlo); Earnings Power Value arranca desmarcado, como en InvestingPro."
+        + (f" Modelos: {', '.join(nombres)}." if nombres else ""),
+        "Múltiplos: cada múltiplo objetivo es la media de tres referencias, el propio de la empresa, el de sus pares"
+        + (f" (hasta {n_pares})" if n_pares else "") + " y el del sector. DCF a 5 y 10 años con valor terminal por "
+        "múltiplo de salida (EBITDA o ingresos) o por crecimiento perpetuo; DDM estable y de varias etapas; P/FFO en REITs. "
+        "El Rango (Spread) es el mínimo y el máximo de los modelos usados.",
+        "En qué difiere del motor propio: el propio pondera las familias según cuántos modelos aportan, filtra outliers con "
+        "IQR y con ±80 % de la mediana, aplica perfiles por sector y calcula un Escenario Pesimista de estrés duro. Por eso "
+        "los dos métodos pueden dar cifras distintas para la misma empresa.",
+        "Por qué no coincidirá exactamente con InvestingPro: Finbox no publica qué pares usa, su prima de riesgo de mercado ni "
+        "su crecimiento terminal por defecto; aquí se usan pares de la misma industria según yfinance, la prima y la g del "
+        "módulo y los datos de SEC EDGAR. Es una reproducción de su método, no sus cifras."]
+
+
 def texto_guia_tarjeta() -> list[str]:
     """Guia breve «Cómo leer esta tarjeta» (umbrales leidos del codigo)."""
-    return [
+    return [*texto_metodo_ip(),
         "Valor justo promedio: el Escenario Medio de los modelos activos, ponderando cada familia según cuántos modelos "
         "aporta (con rendimientos decrecientes; los pesos del ticker se ven bajo las cifras); debajo, el precio con tu "
         "margen de seguridad (slider).",
@@ -1849,6 +2105,11 @@ def texto_pesos_familias(agg: dict | None) -> str:
     agg = agg or {}
     if agg.get("fair_value") is None:
         return ""
+    if agg.get("metodo") == METODO_IP:
+        n = agg.get("n_usados") or len(agg.get("modelos_usados") or [])
+        k = len(agg.get("modelos_outlier") or [])
+        return (f"Media simple de {n} modelo{'s' if n != 1 else ''} (como InvestingPro: sin pesos por familia ni filtro "
+                f"IQR" + (f"; {k} excluido{'s' if k != 1 else ''} por precio" if k else "") + ").")
     if agg.get("metodo") == "promedio_simple":
         return "Consolidado: promedio simple de los modelos (no traen familia para ponderar)."
     pesos, n = agg.get("pesos_familias") or {}, agg.get("n_por_familia") or {}
@@ -2543,6 +2804,17 @@ def _seccion_valor_justo() -> dict:
         f"riesgo, la beta, el sector y los sliders son los vigentes en todas las fechas (**no son point-in-time**). El motor "
         f"sigue calculando las bandas de ±10/20/30 % y la proyección a 12 meses, que es **ilustrativa**, no una predicción; "
         f"la gráfica compacta no las dibuja.",
+        "### Método InvestingPro (Finbox) frente al motor propio",
+        *texto_metodo_ip(),
+        {"tabla": {"columnas": ["", "InvestingPro (Finbox)", "Motor propio"],
+                   "filas": [["Consolidado", "media simple de los modelos", "pesos por familia (raíz del n.º de modelos)"],
+                             ["Outliers", f"fuera si > {_es(umbrales_outlier_ip()[0], 0)}× o < "
+                                          f"{_es(umbrales_outlier_ip()[1], 1)}× el precio", "IQR y ±80 % de la mediana"],
+                             ["Múltiplo objetivo", "media de propio, pares y sector", "mediana propia recortada + sector"],
+                             ["Modelos por defecto", "todos menos EPV (y los que no aplican)", "según el perfil sectorial"],
+                             ["Rango (Spread)", "mín–máx de los modelos usados", "piso Pesimista – máximo de los modelos"]]}},
+        "El selector «Método» de la pestaña Valor Justo elige uno u otro (InvestingPro por defecto) y se recuerda por ticker; "
+        "la línea de Análisis y la línea azul de valor justo histórico siguen al método elegido.",
         "### ADRs y empresas que reportan en otra moneda",
         "Si la empresa reporta en una moneda distinta de la de cotización (ASML en euros, TSM en dólares taiwaneses), todos "
         "los importes de los estados se convierten con el **tipo de cambio vigente** (par de yfinance, p. ej. EURUSD=X) y "
@@ -3198,6 +3470,18 @@ class Vista:
         # mientras siga en ese ticker. Al cambiar de ticker (o «Restaurar perfil») se reaplican los del nuevo perfil.
         self._vj_activos_perfil: dict[str, bool] | None = None
         self._vj_reaplicar_perfil = True
+        # Modo InvestingPro (por ticker; por defecto VJ_METODO_DEFECTO). Casillas IP: None = las de InvestingPro.
+        self.vj_metodo_por_ticker: dict[str, str] = {}
+        self.vj_metodo_efectivo = "propio"          # el que se pinta (IP cae al propio si falla o mientras calcula)
+        self.vj_ip_activos: dict[str, bool] | None = None
+        self.vj_ip_defecto: dict[str, bool] | None = None
+        self.vj_ip_error: str | None = None
+        self._vj_ip_cache: CacheLRU = CacheLRU(24)
+        self._vj_ip_pend: tuple | None = None
+        self._vj_ip_ultimo: tuple[tuple, dict] | None = None   # ((ticker, gen), esc) ultimo IP valido del ticker
+        self._vj_ip_ids: tuple = ()
+        self.vj_ip_rows: dict[str, dict] = {}
+        self._vj_serie_ticker: tuple | None = None   # (ticker, metodo) de la serie pintada
         self.vj_ticker: str | None = None           # ticker y dict de entradas (por identidad) ya cargados
         self.vj_dict: dict | None = None
         self.vj_gen = 0                             # sube cada vez que cambian las entradas (parte de la huella de la serie)
@@ -3259,6 +3543,10 @@ class Vista:
                 self.sw_vj = ui.switch("Mostrar Valor Justo", value=VJ_LINEA_POR_DEFECTO,
                                        on_change=lambda e: self._toggle_vj(e.value))
                 self._ayuda("valor_justo")
+            with ui.row().classes("w-full items-center no-wrap justify-between").style("padding-left: 14px"):
+                self.sw_vj_hist = ui.switch("Valor justo histórico", value=True,
+                                            on_change=lambda e: self.refrescar(solo_figura=True))
+                self._ayuda("valor_justo_hist")
             with ui.row().classes("w-full items-center no-wrap justify-between"):
                 self.sw_reg = ui.switch("Mostrar régimen", value=True, on_change=lambda e: self.refrescar(solo_figura=True))
                 self._ayuda("regimen")
@@ -3383,6 +3671,15 @@ class Vista:
         with ui.element("div").classes("aviso-box w-full").props("data-nota=valor-justo"):
             ui.label(fv.AVISO).classes("text-caption")
             ui.label(fv.AVISO_ESCENARIOS).classes("text-caption")
+        with ui.row().classes("w-full items-center gap-2").props("data-vj=metodo-fila"):
+            ui.label("Método:").classes("text-body2").style("font-weight:600")
+            self.vj_sel_metodo = ui.toggle(VJ_METODOS, value=VJ_METODO_DEFECTO,
+                                           on_change=lambda e: self._vj_cambiar_metodo(e.value)) \
+                .props("dense no-caps toggle-color=primary data-vj=metodo")
+            self.vj_sel_metodo.tooltip("InvestingPro (Finbox): media simple de sus modelos publicados. Motor propio: "
+                                       "pesos por familia, perfiles sectoriales y escenarios. Se recuerda por ticker.")
+        self.vj_aviso_metodo = ui.label("").classes("text-caption txt-aviso").props("data-vj=aviso-metodo")
+        self.vj_aviso_metodo.visible = False
         self.vj_msg = ui.label("").classes("txt-muted").props("data-vj=mensaje")
         # Estado vacio (sin entradas para el ticker actual): calculo rapido SOLO del valor justo (sin backtest ni SEC)
         with ui.row().classes("w-full items-center gap-3").props("data-vj=calcular") as fila_calc:
@@ -3503,7 +3800,20 @@ class Vista:
                 with ui.expansion("Activar / Desactivar modelos", icon="checklist") \
                         .props("dense data-exp=vj-modelos").classes("w-full modelo-sec") as exp_m:
                     self.vj_exp_modelos = exp_m
-                    with ui.row().classes("gap-1"):
+                    with ui.column().classes("w-full gap-1").props("data-vj=modelos-ip") as caja_ip:
+                        with ui.row().classes("gap-1"):
+                            ui.button("Todos", on_click=self._vj_ip_todos).props("dense outline size=sm data-accion=vj-ip-todos")
+                            ui.button("Restaurar InvestingPro", on_click=self._vj_ip_restaurar) \
+                                .props("dense outline size=sm data-accion=vj-ip-restaurar")
+                        ui.label("Como en InvestingPro: el valor justo es la MEDIA SIMPLE de los modelos marcados. Los que "
+                                 "valen más de 2× o menos de 0,4× el precio salen desmarcados (puedes volver a marcarlos); "
+                                 "EPV arranca desmarcado. Tus cambios valen para este ticker.") \
+                            .classes("text-caption txt-muted").props("data-vj=nota-ip")
+                        self.vj_ip_lista = ui.column().classes("w-full gap-0").props("data-vj=lista-ip")
+                    self.vj_ip_box = caja_ip
+                    self.vj_ip_box.visible = False
+                    self.vj_propio_box = ui.column().classes("w-full gap-1").props("data-vj=modelos-propio")
+                    with self.vj_propio_box, ui.row().classes("gap-1"):
                         ui.button("Todos", on_click=lambda: self._vj_seleccionar(list(fv.IDS_MODELOS))) \
                             .props("dense outline size=sm data-accion=vj-todos")
                         ui.button("Solo DCF", on_click=lambda: self._vj_seleccionar(ids_por_familia("DCF"))) \
@@ -3513,25 +3823,27 @@ class Vista:
                         ui.button("Restaurar perfil", on_click=self._vj_restaurar_perfil) \
                             .props("dense outline size=sm data-accion=vj-perfil") \
                             .tooltip("Vuelve a los modelos por defecto del perfil sectorial de este ticker")
-                    ui.label("Cada ticker arranca con los modelos por defecto de su perfil sectorial (Metodología). Tus "
-                             "cambios valen mientras sigas en ese ticker: ya no se mantienen al cambiar de ticker, donde se "
-                             "reaplica el perfil del nuevo; «Restaurar perfil» vuelve a ellos. «Solo DCF» y «Solo Múltiplos» "
-                             "muestran visiones distintas del mismo negocio y pueden diferir mucho; «Todos» los reactiva. "
-                             "Los modelos no son independientes: N modelos no equivalen a N confirmaciones.") \
-                        .classes("text-caption txt-muted").props("data-vj=nota-seleccion")
-                    for id_, nombre, familia in fv.MODELOS:
-                        with ui.column().classes("vj-fila w-full gap-0").props(f"data-modelo={id_}"):
-                            with ui.row().classes("w-full items-center no-wrap justify-between"):
-                                chk = ui.checkbox(f"{nombre}", value=True,
-                                                  on_change=lambda e, k=id_: self._vj_toggle_modelo(k, e.value)).props("dense")
-                                px = ui.label("n/d").classes("text-caption")
-                            est = ui.label("").classes("text-caption txt-muted").style("white-space: normal")
-                            tope = ui.label("").classes("text-caption txt-aviso").style("white-space: normal")
-                        self.vj_rows[id_] = {"chk": chk, "precio": px, "estado": est, "tope": tope}
+                    with self.vj_propio_box:
+                        ui.label("Cada ticker arranca con los modelos por defecto de su perfil sectorial (Metodología). Tus "
+                                 "cambios valen mientras sigas en ese ticker: ya no se mantienen al cambiar de ticker, donde se "
+                                 "reaplica el perfil del nuevo; «Restaurar perfil» vuelve a ellos. «Solo DCF» y «Solo Múltiplos» "
+                                 "muestran visiones distintas del mismo negocio y pueden diferir mucho; «Todos» los reactiva. "
+                                 "Los modelos no son independientes: N modelos no equivalen a N confirmaciones.") \
+                            .classes("text-caption txt-muted").props("data-vj=nota-seleccion")
+                        for id_, nombre, familia in fv.MODELOS:
+                            with ui.column().classes("vj-fila w-full gap-0").props(f"data-modelo={id_}"):
+                                with ui.row().classes("w-full items-center no-wrap justify-between"):
+                                    chk = ui.checkbox(f"{nombre}", value=True,
+                                                      on_change=lambda e, k=id_: self._vj_toggle_modelo(k, e.value)).props("dense")
+                                    px = ui.label("n/d").classes("text-caption")
+                                est = ui.label("").classes("text-caption txt-muted").style("white-space: normal")
+                                tope = ui.label("").classes("text-caption txt-aviso").style("white-space: normal")
+                            self.vj_rows[id_] = {"chk": chk, "precio": px, "estado": est, "tope": tope}
                 with ui.expansion("Parámetros de sensibilidad", icon="tune") \
                         .props("dense data-exp=vj-parametros").classes("w-full modelo-sec") as exp_p:
                     ui.label("Mueve los sliders para recalcular en vivo; no consultan SEC ni yfinance.") \
                         .classes("text-caption txt-muted")
+                    self.vj_sl_nota = ui.label("").classes("text-caption txt-aviso").props("data-vj=nota-sliders")
                     self.vj_sl, self.vj_sl_lbl = {}, {}
                     for clave, titulo in (("wacc", "WACC"), ("g", "Crecimiento terminal g"), ("mos", "Margen de seguridad")):
                         lo, hi, paso = VJ_SLIDERS[clave]
@@ -3572,6 +3884,7 @@ class Vista:
                                                  g=self.vj_params.g)
         self.vj_wacc_tocado = False
         self._vj_reaplicar_perfil = True          # ticker o entradas nuevas: casillas por defecto del perfil
+        self.vj_ip_activos = self.vj_ip_defecto = self.vj_ip_error = None
         self._vj_poner_sliders(automatico=True)
 
     def _vj_sigue_perfil(self) -> bool:
@@ -3589,6 +3902,12 @@ class Vista:
             return None
         res = CACHE.get(self.ticker or "") or {}
         px = _num(res.get("precio_actual")) or self.vj_entradas.precio
+        self.vj_metodo_efectivo = "propio"
+        if self._vj_metodo() == "ip":
+            esc_ip = self._vj_calcular_ip(px)
+            if esc_ip is not None:
+                self.vj_esc, self.vj_agg, self.vj_metodo_efectivo = esc_ip, esc_ip["medio"], "ip"
+                return esc_ip
         if self._vj_reaplicar_perfil or self._vj_sigue_perfil():
             # Primera vez en el ticker (o siguiendo el perfil): modelos_activos=None -> el motor usa los del perfil
             esc = fv.calcular_escenarios(self.vj_entradas, self.vj_params, None, self.vj_params.margen_seguridad, px)
@@ -3602,6 +3921,167 @@ class Vista:
             self.vj_esc = fv.calcular_escenarios(self.vj_entradas, self.vj_params, ids, self.vj_params.margen_seguridad, px)
         self.vj_agg = self.vj_esc["medio"]
         return self.vj_esc
+
+    # ---- modo InvestingPro
+    def _vj_metodo(self) -> str:
+        return self.vj_metodo_por_ticker.get(self.ticker or "", VJ_METODO_DEFECTO)
+
+    def _vj_ip_params(self) -> Any:
+        """Parametros para el motor IP si los admite (toma WACC, Rf y margen de seguridad; g no): los de los sliders."""
+        return self.vj_params if ip_admite_params() else None
+
+    def _vj_ip_argumentos(self, px: float | None) -> tuple[list[str] | None, list[str]]:
+        alto, bajo = umbrales_outlier_ip()
+        previo = self._vj_ip_ultimo[1] if self._vj_ip_ultimo and self._vj_ip_ultimo[0] == (self.ticker, self.vj_gen) else None
+        return argumentos_ip(self.vj_ip_activos, previo, px, alto, bajo)
+
+    def _vj_huella_ip(self, px: float | None) -> tuple:
+        p = self.vj_params
+        act, reac = self._vj_ip_argumentos(px)
+        sl = (p.wacc, p.margen_seguridad) if ip_admite_params() else (p.margen_seguridad,)
+        return (self.ticker, self.vj_gen, None if act is None else tuple(act), tuple(reac), sl,
+                None if px is None else round(float(px), 4))
+
+    def _vj_calcular_ip(self, px: float | None) -> dict | None:
+        """Escenarios IP de cache por huella; si faltan se piden en un hilo (pares de yfinance) y, mientras tanto, se
+        devuelve el ultimo IP del mismo ticker (o None: la pestana muestra el motor propio con un aviso)."""
+        if modulo_ip() is None:
+            self.vj_ip_error = error_modulo_ip()
+            return None
+        h = self._vj_huella_ip(px)
+        previo = self._vj_ip_cache.get(h)
+        if previo is not None:
+            if "__error__" in previo:
+                self.vj_ip_error = previo["__error__"]
+                return None
+            self.vj_ip_error = None
+            return previo
+        act, reac = self._vj_ip_argumentos(px)
+        args = (self.vj_entradas, self.ticker, self._vj_ip_params(), act, self.vj_params.margen_seguridad, px, reac)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:                       # sin bucle (pruebas): en linea
+            self._vj_ip_guardar(h, *self._vj_ip_ejecutar(args))
+            return self._vj_calcular_ip(px)
+        if self._vj_ip_pend != h:
+            self._vj_ip_pend = h
+            from nicegui import background_tasks
+            background_tasks.create(self._vj_ip_async(h, args), name="vj-ip")
+        clave = (self.ticker, self.vj_gen)
+        if self._vj_ip_ultimo and self._vj_ip_ultimo[0] == clave:
+            return self._vj_ip_ultimo[1]           # mientras recalcula (casillas/sliders): el ultimo IP del ticker
+        return None
+
+    @staticmethod
+    def _vj_ip_ejecutar(args: tuple) -> tuple[dict | None, str | None]:
+        try:
+            return calcular_ip(*args), None
+        except Exception as e:  # noqa: BLE001  (fallback: motor propio con aviso)
+            return None, f"{type(e).__name__}: {e}"
+
+    def _vj_ip_guardar(self, h: tuple, esc: dict | None, error: str | None) -> None:
+        if esc is None:
+            self._vj_ip_cache[h] = {"__error__": error or "sin resultado"}
+            return
+        self._vj_ip_cache[h] = esc
+        if h[0] == self.ticker and h[1] == self.vj_gen:
+            self._vj_ip_ultimo = ((h[0], h[1]), esc)
+            if h[2] is None:
+                self.vj_ip_defecto = marcados_ip(esc)
+
+    async def _vj_ip_async(self, h: tuple, args: tuple) -> None:
+        esc, error = await asyncio.to_thread(self._vj_ip_ejecutar, args)
+        if self._vj_ip_pend == h:
+            self._vj_ip_pend = None
+        self._vj_ip_guardar(h, esc, error)
+        if h[0] != self.ticker or h[1] != self.vj_gen:
+            return
+        try:
+            self._vj_aplicar()
+            if error:
+                self.ui.notify(f"Modo InvestingPro no disponible para {h[0]}: {error}. Se muestra el motor propio.",
+                               type="warning", multi_line=True)
+        except (RuntimeError, KeyError):   # cliente cerrado
+            pass
+
+    def _vj_cambiar_metodo(self, valor: Any) -> None:
+        if self._vj_silencio or valor not in VJ_METODOS or not self.ticker:
+            return
+        self.vj_metodo_por_ticker[self.ticker] = valor
+        self._vj_aplicar()
+
+    def _vj_ip_toggle(self, id_: str, valor: bool) -> None:
+        if self._vj_silencio:
+            return
+        base = dict(self.vj_ip_activos or self.vj_ip_defecto or marcados_ip(self.vj_esc))
+        base[id_] = bool(valor)
+        self.vj_ip_activos = None if base == self.vj_ip_defecto else base
+        self._vj_aplicar()
+
+    def _vj_ip_todos(self) -> None:
+        self.vj_ip_activos = {m["id"]: bool(m.get("aplicable", True)) for m in (self.vj_esc or {}).get("modelos") or []}
+        self._vj_aplicar()
+
+    def _vj_ip_restaurar(self) -> None:
+        self.vj_ip_activos = None
+        self._vj_aplicar()
+
+    def _vj_pintar_ip_filas(self, esc: dict, px: float | None) -> None:
+        """Desplegable estilo InvestingPro: una casilla por modelo (nombre exacto, valor y estado) en el orden del motor."""
+        ids = tuple(m["id"] for m in esc.get("modelos") or [])
+        if ids != self._vj_ip_ids:
+            self._vj_ip_ids = ids
+            self.vj_ip_rows = {}
+            self.vj_ip_lista.clear()
+            with self.vj_ip_lista:
+                for m in esc["modelos"]:
+                    with self.ui.column().classes("vj-fila w-full gap-0").props(f"data-modelo-ip={m['id']}"):
+                        with self.ui.row().classes("w-full items-center no-wrap justify-between"):
+                            chk = self.ui.checkbox(m.get("nombre") or m["id"], value=False,
+                                                   on_change=lambda e, k=m["id"]: self._vj_ip_toggle(k, e.value)).props("dense")
+                            val = self.ui.label("n/d").classes("text-caption")
+                        est = self.ui.label("").classes("text-caption txt-muted").style("white-space: normal")
+                    self.vj_ip_rows[m["id"]] = {"chk": chk, "precio": val, "estado": est}
+        alto, bajo = umbrales_outlier_ip()
+        marc = marcados_ip(esc)
+        for m in esc["modelos"]:
+            fila = self.vj_ip_rows[m["id"]]
+            marcado = marc.get(m["id"], False)
+            clave, texto = estado_modelo_ip(m, marcado, px, alto, bajo)
+            fila["chk"].set_enabled(bool(m.get("aplicable", True)))
+            fila["chk"].value = marcado
+            v = _num(m.get("precio_medio"))
+            fila["precio"].text = "n/d" if v is None or not m.get("aplicable", True) else f"${v:,.2f}"
+            fila["estado"].text = texto
+            fila["estado"].classes(remove="txt-muted txt-aviso txt-ok txt-error")
+            fila["estado"].classes({"activo": "txt-ok", "outlier": "txt-aviso"}.get(clave, "txt-muted"))
+            fila["estado"].props(f"data-estado={clave}")
+
+    def _vj_pintar_modo(self) -> None:
+        """Selector, aviso de fallback, cajas de casillas (propio / IP) y sliders segun el metodo efectivo."""
+        ip = self.vj_metodo_efectivo == "ip"
+        self._vj_silencio, previo = True, self._vj_silencio
+        try:
+            self.vj_sel_metodo.value = self._vj_metodo()
+        finally:
+            self._vj_silencio = previo
+        aviso = ""
+        if self._vj_metodo() == "ip" and not ip and self.vj_entradas is not None:
+            aviso = (f"No se pudo calcular el modo InvestingPro ({self.vj_ip_error}): se muestra el motor propio."
+                     if self.vj_ip_error else
+                     "Calculando el modo InvestingPro (consulta los pares del sector)… mientras tanto se muestra el motor propio.")
+        self.vj_aviso_metodo.text = aviso
+        self.vj_aviso_metodo.visible = bool(aviso)
+        self.vj_propio_box.visible = not ip
+        self.vj_ip_box.visible = ip
+        admite = ip_admite_params()
+        self.vj_sl["wacc"].set_enabled(not ip or admite)
+        self.vj_sl["g"].set_enabled(not ip)
+        self.vj_sl_nota.text = ("" if not ip else
+                                "En modo InvestingPro el WACC y el margen de seguridad de los sliders se aplican; g no (el "
+                                "motor usa su crecimiento terminal, como Finbox)." if admite else
+                                "En modo InvestingPro los sliders de WACC y g no se aplican: el motor usa sus propios supuestos "
+                                "(como Finbox). El margen de seguridad sí.")
 
     def _vj_poner_sliders(self, automatico: bool = False) -> None:
         """Mueve los sliders a los parametros actuales (sin disparar recalculos); ``automatico`` usa el WACC automatico."""
@@ -3668,7 +4148,11 @@ class Vista:
 
     def _vj_aplicar(self) -> None:
         """Recalcula escenarios y repinta la pestana (KPIs, barras, serie) y la linea de Analisis, todo coherente."""
-        self._vj_actualizar()
+        previo, self._en_linea_hist = getattr(self, "_en_linea_hist", False), True   # la linea viaja en el refresco de abajo
+        try:
+            self._vj_actualizar()
+        finally:
+            self._en_linea_hist = previo
         self._vj_refrescar_linea()
         self._pintar_confluente()      # pilar de valoracion: sigue a los sliders y casillas
         liberar_memoria()
@@ -3825,6 +4309,9 @@ class Vista:
 
     def _vj_huella(self) -> tuple:
         p = self.vj_params
+        if self.vj_metodo_efectivo == "ip":
+            act = tuple(sorted(i for i, v in marcados_ip(self.vj_esc).items() if v))
+            return ("ip", self.ticker, self.vj_gen, act, self.vj_params.wacc, self._vj_anios())
         return (self.ticker, self.vj_gen, p.wacc, p.g, p.rf, p.erp, p.pe_objetivo, p.ev_ebitda_objetivo, p.ev_revenue_objetivo,
                 p.pb_objetivo, p.p_fcf_objetivo, tuple(i for i, v in self.vj_activos.items() if v), self._vj_anios())
 
@@ -3851,18 +4338,25 @@ class Vista:
             self._vj_cargando(False)
             self._vj_pintar_serie(previa)
             return
-        args = (self.vj_entradas, df, self.vj_params, [i for i, v in self.vj_activos.items() if v], self._vj_anios())
+        if self.vj_metodo_efectivo == "ip":
+            fn = calcular_serie_ip
+            args = (self.vj_entradas, df, self.ticker,
+                    None if self.vj_ip_activos is None else [i for i, v in marcados_ip(self.vj_esc).items() if v],
+                    self._vj_anios(), self._vj_ip_params())
+        else:
+            fn = calcular_serie
+            args = (self.vj_entradas, df, self.vj_params, [i for i, v in self.vj_activos.items() if v], self._vj_anios())
         try:
             asyncio.get_running_loop()
         except RuntimeError:
-            self._vj_guardar_serie(h, calcular_serie(*args), seq)
+            self._vj_guardar_serie(h, fn(*args), seq)
             return
         self._vj_cargando(True)
         from nicegui import background_tasks
-        background_tasks.create(self._vj_serie_async(h, args, seq), name="vj-serie")
+        background_tasks.create(self._vj_serie_async(h, args, seq, fn), name="vj-serie")
 
-    async def _vj_serie_async(self, h: tuple, args: tuple, seq: int) -> None:
-        serie = await asyncio.to_thread(calcular_serie, *args)
+    async def _vj_serie_async(self, h: tuple, args: tuple, seq: int, fn: Any = None) -> None:
+        serie = await asyncio.to_thread(fn or calcular_serie, *args)
         del args
         self._vj_guardar_serie(h, serie, seq)
 
@@ -3878,9 +4372,25 @@ class Vista:
             pass
         liberar_memoria()
 
+    def _refrescar_linea_hist(self) -> None:
+        """Reenvia solo la parte ligera del grafico de Analisis cuando la linea historica cambia (serie nueva)."""
+        if getattr(self, "_en_linea_hist", False) or not hasattr(self, "grafico_id") or CACHE.get(self.ticker or "") is None:
+            return
+        actual = (self.grafico_overlays or {}).get("vj_hist")
+        nueva = self._linea_hist((self.grafico_overlays or {}).get("vj"))
+        if (actual or {}).get("clave") == (nueva or {}).get("clave"):
+            return
+        self._en_linea_hist = True
+        try:
+            self.refrescar(solo_figura=True)
+        finally:
+            self._en_linea_hist = False
+
     def _vj_pintar_serie(self, serie: dict | None, mensaje: str | None = None) -> None:
         serie, _omitidos = sanear_serie(serie)
         self.vj_serie = serie
+        self._vj_serie_ticker = (self.ticker, self.vj_metodo_efectivo) if serie and serie.get("fechas") else None
+        self._refrescar_linea_hist()            # linea de valor justo historico en Analisis (parte ligera)
         ok = bool(serie and serie.get("fechas"))
         msg = mensaje or (None if ok else "Sin datos suficientes para reconstruir la serie histórica")
         self._echart_set(self.vj_hist, opciones_historico_compacto(serie if ok else None, self.vj_esc, msg))
@@ -3898,6 +4408,7 @@ class Vista:
         if not hasattr(self, "vj_kpi"):
             return
         esc = self._vj_calcular()
+        self._vj_pintar_modo()
         res = CACHE.get(self.ticker or "") or {}
         px = _num(res.get("precio_actual"))
         self._vj_silencio = True
@@ -3941,7 +4452,8 @@ class Vista:
             self.vj_msg.text = ""
             med = esc["medio"]
             px = px if px is not None else _f_pos(self.vj_entradas.precio if self.vj_entradas else None)
-            k = resumen_tarjeta(esc, px, self.vj_params.margen_seguridad)
+            ip = self.vj_metodo_efectivo == "ip"
+            k = resumen_tarjeta(esc, px, self.vj_params.margen_seguridad, ip=ip)
             fair = k["fair"]
             # KPI 1: valor justo promedio (Medio) + precio con el margen de seguridad vigente
             self.vj_kpi["fair"].text = _fmt(fair, "${:,.2f}")
@@ -3977,18 +4489,27 @@ class Vista:
             self.vj_techo.text = _fmt(k["techo"], "${:,.2f}")
             up_p = k["upside_piso_pct"]
             self.vj_kpi_sub["piso"].text = ("" if k["piso"] is None else
+                                            f"Mínimo – máximo de los {k['n_rango']} modelos usados (media simple, como "
+                                            "InvestingPro)" if ip else
                                             "Piso fundamental (Pesimista" + (f", {up_p:+.0f} % vs precio" if up_p is not None else "")
                                             + "; estrés duro) → techo: máximo de "
                                             + f"{k['n_rango']} modelo{'s' if k['n_rango'] != 1 else ''} válido{'s' if k['n_rango'] != 1 else ''}")
             self.vj_pesos.text = texto_pesos_familias(med)
             chip, tip = texto_chip_metodologia(esc)
+            if ip:
+                pf_n = (perfil_de(esc) or {}).get("id")
+                chip = "Metodología: " + VJ_METODOS["ip"] + (f" · {chip.split(': ', 1)[1]}" if chip and pf_n != "investingpro"
+                                                             else "")
+                tip = AVISO_IP + (" " + tip if tip else "")
             self.vj_chip.text, self.vj_chip.visible = chip, bool(chip)
             self.vj_chip_tip.text = tip
             self._vj_pintar_pistas(esc, px)
             self._vj_pintar_avisos_datos()
             mot_pf = motivos_perfil(esc)
             pf_def = self._vj_activos_perfil or {}
-            for m in esc["modelos"]:
+            if self.vj_metodo_efectivo == "ip":
+                self._vj_pintar_ip_filas(esc, px)
+            for m in ([] if self.vj_metodo_efectivo == "ip" else esc["modelos"]):
                 if m["id"] not in self.vj_rows:     # id nuevo del motor sin fila (no deberia: las filas salen de fv.MODELOS)
                     continue
                 fila = self.vj_rows[m["id"]]
@@ -4024,7 +4545,7 @@ class Vista:
         """Las 3 pistas de rango (``datos_pistas`` + ``html_pista``): misma escala, cifras escalonadas, estado neutro."""
         res = CACHE.get(self.ticker or "") or {}
         datos = datos_pistas(esc, px, self.vj_dict if esc else None, res.get("df") if esc else None, res,
-                             self._vj_n_activos(esc) if esc else None)
+                             self._vj_n_activos(esc) if esc else None, ip=self.vj_metodo_efectivo == "ip")
         self.vj_pistas = datos
         for p in datos["pistas"]:
             self.vj_pista_html[p["id"]].content = html_pista(p, datos["precio_pct"])
@@ -4092,14 +4613,17 @@ class Vista:
         pct = lambda v: "" if v is None else f" ({v:+.0f} %)"  # noqa: E731
         partes = [f"Mediana ${c['mediana']:,.2f}{pct(c['upside_mediana'])}"]
         partes += [f"{g} ${v:,.2f} (n={c['n_por_grupo'][g]})" for g, v in c["submedias"].items()]
-        if c.get("promedio_familias") is not None:
+        if c.get("promedio_familias") is not None and agg.get("metodo") != METODO_IP:
             partes.append(f"Promedio igualado (1/3 por familia, informativo) ${c['promedio_familias']:,.2f}"
                           f"{pct(c.get('upside_promedio_familias'))}")
         partes.append(f"Promedio simple ${c['promedio_simple']:,.2f}{pct(c['upside_promedio_simple'])}")
         fam = ", ".join(agg.get("familias_usadas") or []) or "n/d"
+        cab = ("Complementarias (informativas; el valor justo InvestingPro es la media simple de los modelos usados): "
+               if agg.get("metodo") == METODO_IP else
+               "Complementarias del Escenario Medio (informativas: el valor justo pondera cada familia según sus "
+               "modelos y ya no iguala el peso de las familias): ")
         with self.vj_comp:
-            self.ui.label("Complementarias del Escenario Medio (informativas: el valor justo pondera cada familia según sus "
-                          "modelos y ya no iguala el peso de las familias): " + " | ".join(partes)).classes("text-caption") \
+            self.ui.label(cab + " | ".join(partes)).classes("text-caption") \
                 .props("data-vj=comp-cifras")
             self.ui.label(f"Los modelos no son independientes: los DCF comparten WACC, g y crecimiento, y los de Valor "
                           f"comparten EPS y valor contable. Familias usadas: {fam}.").classes("text-caption txt-muted")
@@ -4124,6 +4648,24 @@ class Vista:
                 + f". Lectura: {cierre}."]
 
     def _vj_pintar_supuestos(self, esc: dict) -> None:
+        try:
+            self._vj_pintar_supuestos_propio(esc)
+        except (KeyError, TypeError, AttributeError):   # formato distinto (modo InvestingPro): lista generica
+            self.vj_supuestos.clear()
+            self.vj_avisos.clear()
+            sup = (esc.get("supuestos") or {})
+            with self.vj_supuestos:
+                for esc_n in ("medio", "pesimista"):
+                    d = sup.get(esc_n) or {}
+                    if isinstance(d, dict) and d:
+                        partes = [f"{k} {(_es(v * 100, 2) + ' %') if isinstance(v, float) and abs(v) < 1 else v}"
+                                  for k, v in d.items() if isinstance(v, (int, float, str)) and not isinstance(v, bool)]
+                        self.ui.label(f"Escenario {esc_n}: " + "; ".join(partes[:14])).classes("txt-muted text-caption")
+                for a in sup.get("avisos") or []:
+                    self.ui.label("Aviso: " + str(a)).classes("txt-aviso text-caption")
+                self.ui.label(AVISO_IP).classes("text-caption")
+
+    def _vj_pintar_supuestos_propio(self, esc: dict) -> None:
         sm, sp = esc["supuestos"]["medio"], esc["supuestos"]["pesimista"]
         self.vj_supuestos.clear()
         self.vj_avisos.clear()
@@ -4554,13 +5096,25 @@ class Vista:
             self._grafico_huella = huella
         self.grafico_overlays = overlays_grafico(self.grafico_datos, ticker, zonas, res.get("precio_actual"), anclas,
                                                  self.nivel_sel, sub, vj,
-                                                 regimen=bool(getattr(self, "sw_reg", None) is None or self.sw_reg.value))
+                                                 regimen=bool(getattr(self, "sw_reg", None) is None or self.sw_reg.value),
+                                                 vj_hist=self._linea_hist(vj))
         if not self._analisis_visible():   # contenedor fuera del DOM: se envia al volver a Analisis (_grafico_reaplicar)
             self._grafico_pendiente = True
             return
         self._grafico_pendiente = False
         self._grafico_js(js_actualizar(self.grafico_id, tema_grafico(), self.grafico_datos if enviar else None,
                                        self.grafico_overlays))
+
+    def _linea_hist(self, vj: dict | None) -> dict | None:
+        """Payload de la linea historica si «Mostrar Valor Justo» y «Valor justo historico» estan activos y la serie
+        pintada es del ticker y metodo vigentes; el punto final no repite etiqueta si ya esta la linea horizontal."""
+        if not (getattr(self, "sw_vj", None) and self.sw_vj.value and getattr(self, "sw_vj_hist", None)
+                and self.sw_vj_hist.value):
+            return None
+        if not self.vj_serie or self._vj_serie_ticker != (self.ticker, self.vj_metodo_efectivo):
+            return None
+        return linea_vj_historica(self.vj_serie, self.grafico_datos, etiqueta_ultimo=vj is None,
+                                  metodo=self.vj_metodo_efectivo)
 
     def _grafico_js(self, codigo: str) -> None:
         """Unico punto que habla con el navegador (los tests lo sustituyen); se encola hasta que el cliente conecte."""
