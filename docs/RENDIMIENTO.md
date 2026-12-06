@@ -86,12 +86,12 @@ Notas: «Pisos val. (XBRL)» incluye la descarga y el parseo de `companyfacts` d
 | 1 | **No recalcular**: persistir el resultado por ticker y reutilizarlo mientras siga vigente (al abrir, en el escaneo y en el CLI) | 25-87 s → 0.05 s por ticker ya calculado | bajo | este agente | **hecho** (§5, §6) |
 | 2 | **Form 4, 13F y STOCK Act en paralelo** y solapados con zonas, régimen, valoración y backtest | unos 5-7 s por ticker en caliente (ver §5) | bajo | `main.py` | **hecho** |
 | 3 | **Backtest memoizado por huella de precios** (mismos precios, años y código ⇒ mismo resumen) | 4 s de CPU cuando los precios no cambian (reaperturas tras el cierre, escaneo tras un análisis, CLI) | bajo | `main.py` + `cache_resultados.py` | **hecho** |
-| 4 | 13F: cachear por proceso o en disco las tenencias parseadas de cada filing de cada gestor (los filings no cambian una vez presentados); hoy se descargan y parsean 25 veces por ticker | 6-10 s y 25 peticiones por ticker | bajo | `src/data/sec_edgar.py` | propuesto |
-| 5 | Form 4: caché en disco de los filings ya parseados por accession number (inmutables) y descarga en paralelo con el límite de la SEC (10/s) | hasta 30 s en tickers con mucha actividad (JPM) | medio | `src/data/sec_edgar.py` | propuesto |
-| 6 | STOCK Act: leer directamente del ZIP (sin extraer 149 MB) y con un índice por ticker; o descargar solo los JSON necesarios | −149 MB de disco y 3-5 s por ticker | medio | `src/data/stock_act.py` | propuesto |
-| 7 | XBRL: reutilizar dentro del mismo análisis los `facts` ya descargados por `calcular_pisos_valoracion` en `extraer_entradas` (hoy se descargan dos veces en frío) | unos 1-2 s en frío | bajo | `valuation_floors.py` / `fair_value.py` | propuesto |
-| 8 | Modo nube: sin STOCK Act (149 MB de disco temporal y 47 s en frío) y sin 13F por defecto; 3 años de precios (ya se hace) | evita el pico de disco y reduce unos 20 s | bajo | `app_ui.py` / `main.py` | propuesto |
-| 9 | Liberar memoria tras el análisis completo: el proceso retiene unos 100 MB de edgartools; en la nube, reciclar el proceso de cálculo (`run.cpu_bound` ya aísla en un proceso aparte en local) | −100 MB retenidos | bajo | `app_ui.py` | propuesto |
+| 4 | 13F: cachear por proceso o en disco las tenencias parseadas de cada filing de cada gestor (los filings no cambian una vez presentados); hoy se descargan y parsean 25 veces por ticker | 6-10 s y 25 peticiones por ticker | bajo | `src/data/sec_edgar.py` | **hecho** (§5.3) |
+| 5 | Form 4: caché en disco de los filings ya parseados por accession number (inmutables) y descarga en paralelo con el límite de la SEC (10/s) | hasta 30 s en tickers con mucha actividad (JPM) | medio | `src/data/sec_edgar.py` | **hecho** (§5.3) |
+| 6 | STOCK Act: leer directamente del ZIP (sin extraer 149 MB) y con un índice por ticker; o descargar solo los JSON necesarios | −149 MB de disco y 3-5 s por ticker | medio | `src/data/stock_act.py` | **hecho** (§5.3) |
+| 7 | XBRL: reutilizar dentro del mismo análisis los `facts` ya descargados por `calcular_pisos_valoracion` en `extraer_entradas` (hoy se descargan dos veces en frío) | unos 1-2 s en frío | bajo | `valuation_floors.py` / `fair_value.py` | **hecho** (§5.3) |
+| 8 | Modo nube: sin STOCK Act (149 MB de disco temporal y 47 s en frío) y sin 13F por defecto; 3 años de precios (ya se hace) | evita el pico de disco y reduce unos 20 s | bajo | `app_ui.py` / `main.py` | **hecho** en `main.py` (§5.3) |
+| 9 | Liberar memoria tras el análisis completo: el proceso retiene unos 100 MB de edgartools; en la nube, reciclar el proceso de cálculo (`run.cpu_bound` ya aísla en un proceso aparte en local) | −100 MB retenidos | bajo | `app_ui.py` | **parcial**: `liberar_memoria_sec()` al final del paso SEC (§5.3); reciclar el proceso en la nube queda pendiente |
 
 ## 5. Optimizaciones aplicadas: antes y después
 
@@ -155,6 +155,76 @@ su miniatura en 0.79 s, sin recalcular (sigue 1 entrada tras 6 s y «Recalcular�
 Guardar en el historial (en un hilo, sin bloquear la UI): 0.5-0.8 s (ficha PNG con matplotlib Agg, JSON, npz) más
 2-2.8 s si hay que calcular el valor justo InvestingPro con pares para la ficha (si la pestaña ya lo había
 calculado, se reutiliza).
+
+### 5.3 Cachés de la SEC, índice del STOCK Act, memo de XBRL y modo nube (recomendaciones 4-9)
+
+Medido el 5 de diciembre de 2026 (misma máquina y red). Cada caso es un proceso nuevo con cachés aisladas
+(`NIVELES_DATA_DIR`, `EDGAR_LOCAL_DATA_DIR` y carpeta del STOCK Act vacías en «frío»; «caliente» = la misma secuencia
+AAPL, NVDA, JPM, MELI, SPOT en otro proceso con las cachés llenas). Peticiones = transporte real (httpx2 de edgartools
+y urllib). Código antiguo = `git show HEAD:src/data/...`.
+
+| Ticker | Caso | Form 4 antes | Form 4 después | 13F antes | 13F después | STOCK Act antes | STOCK Act después |
+|---|---|---|---|---|---|---|---|
+| AAPL | frío | 8.9 s / 75 | 9.3 s / 77 | 9.0 s / 35 | 13.3 s / 35 (llena la caché) | **43.7 s** / 2 | **7.4 s** / 2 |
+| NVDA | frío | 9.3 s / 80 | 8.7 s / 80 | 9.2 s / 25 | **0.18 s / 0** | 2.6 s | **0.01 s** |
+| JPM | frío | **19.3 s / 149** | **9.2 s / 78** | 5.1 s / 0* | 0.14 s / 0 | 2.8 s | 0.01 s |
+| MELI | frío | 2.6 s / 22 | 2.3 s / 22 | 6.8 s / 25 | 0.14 s / 0 | 2.5 s | 0.01 s |
+| SPOT | frío | 8.9 s / 76 | 9.0 s / 77 | 4.9 s / 0* | 0.14 s / 0 | 2.5 s | 0.01 s |
+| AAPL | caliente | 4.5 s / 17 | **0.76 s / 2** | 8.9 s / 25 | **0.13 s / 0** | 2.5 s | **0.01 s** |
+| NVDA | caliente | 4.5 s / 20 | 0.44 s / 1 | 5.1 s / 0* | 0.13 s / 0 | 2.5 s | 0.01 s |
+| JPM | caliente | **16.1 s / 89** | **0.47 s / 0** | 6.1 s / 25 | 0.12 s / 0 | 2.6 s | 0.00 s |
+| MELI | caliente | 1.9 s / 9 | 0.08 s / 0 | 5.0 s / 0* | 0.12 s / 0 | 2.5 s | 0.00 s |
+| SPOT | caliente | 4.0 s / 16 | 0.38 s / 0 | 4.9 s / 0* | 0.12 s / 0 | 2.8 s | 0.00 s |
+| **Suma 5 tickers** | frío | 49.0 s / 402 | 38.5 s / 334 | 35.0 s / 85 | 13.9 s / 35 | 54.2 s | 7.5 s |
+| **Suma 5 tickers** | caliente | 31.0 s / 151 | **2.1 s / 3** | 30.0 s / 50 | **0.6 s / 0** | 13.0 s | **0.03 s** |
+
+\* 0 peticiones porque edgartools sirve de su caché HTTP las submissions pedidas hace menos de 30 s (el ticker
+anterior ya las pidió); el parseo de los 10 13F-HR (5 a 9 s) se pagaba igual. Con la caché nueva, el 13F caliente
+cuesta 0 peticiones siempre, y Form 4 caliente 0-2 (las submissions del emisor, que se consultan siempre para ver
+Form 4 nuevos; en una consulta espaciada, 1-2 peticiones y < 1 s).
+
+**Disco:** STOCK Act **155.8 MB → 1.75 MB** (índice de 64 shards `json.gz` + `actual.json`; el ZIP de 23 MB se lee en
+memoria y no se guarda). Cachés SEC nuevas: 0.61 MB para los 5 tickers (13F de 5 gestores × 2 trimestres + ~270
+Form 4). La caché HTTP de edgartools baja de 7.6 a 4.5 MB porque ya no se piden las 72 páginas de submissions de JPM.
+
+**Qué se hizo** (detalle en los docstrings de `src/data/sec_edgar.py` y `src/data/stock_act.py`):
+
+* 13F: tenencias por accesión en `directorio_cache()/sec/13f/<accesión>.json.gz` (valores crudos por ticker con su
+  dtype y orden, de modo que la suma es la misma bit a bit) y lista de los 2 últimos 13F-HR de cada gestor con TTL de
+  12 h (`TTL_LISTA_13F_HORAS`): un 13F recién presentado se ve con hasta 12 h de retraso.
+* Form 4: DataFrame de cada filing por accesión en `sec/form4/` (JSON etiquetado de `cache_resultados`); los que faltan
+  se descargan con 4 hilos. Todas las peticiones pasan por el limitador global de edgartools (9/s por defecto,
+  compartido por todos los hilos); si `EDGAR_RATE_LIMIT_PER_SEC` supera 10 se descarga en serie. Pico medido: **9
+  peticiones/s**. Además, si el bloque reciente de submissions ya contiene la ventana de 365 días o los 60 filings, no
+  se cargan las páginas antiguas (JPM: 72 páginas JSON menos por consulta; mismo resultado por construcción, ver
+  `_listar_form4`). En frío Form 4 sigue limitado por la SEC (~2 peticiones por filing a 9/s).
+* STOCK Act: ZIP leído con `zipfile` en memoria e índice por ticker. La carpeta descomprimida antigua (`public/`,
+  `.sync`, `.tmp`) se borra al sincronizar. Consulta: 3.5 s → 10 ms.
+* XBRL: memo por ticker en `valuation_floors._facts` (TTL 120 s, se consume en la segunda llamada): 1 descarga en vez de
+  2 por análisis, 0.6-1.1 s menos (NVDA 2.88 → 1.81 s, AVGO 1.99 → 1.44, ASML 1.57 → 0.87, TSM 1.22 → 0.41).
+* Nube (`PORT`): `main.analizar_ticker` no lanza 13F ni STOCK Act (`consultas_sec_activas`) y añade el aviso
+  `AVISO_NUBE_SEC`; quedan como dato no disponible (excluidos de la confiabilidad). `NIVELES_NUBE_SEC_COMPLETO=1` los
+  reactiva. En local no cambia nada.
+* Memoria: `sec_edgar.liberar_memoria_sec()` (cachés `lru_cache` de edgartools, caché de companyfacts, memo XBRL y
+  `gc.collect()`) al final del paso SEC. Medido tras Form 4 + 13F + STOCK Act + XBRL: con las cachés nuevas el RSS
+  queda en ~200 MB (base 122 MB) y la liberación devuelve 1-22 MB; con las cachés desactivadas (parseo completo) 14-26
+  MB. Gran parte de los ~100 MB de antes venía de parsear los 13F y los Form 4, que en caliente ya no se parsean. No
+  añade peticiones al análisis siguiente.
+* Escrituras atómicas (temporal + `os.replace`), sin pickle; un archivo corrupto, de otro esquema o de otra versión de
+  edgartools se borra y se recalcula; los fallos nunca se cachean. `NIVELES_CACHE_SEC=0` desactiva las cachés SEC.
+
+**Equivalencia (entradas congeladas):**
+
+* STOCK Act: mismo ZIP para el código antiguo (extracción a carpeta + `glob`) y el nuevo (índice). El orden de los 4 785
+  JSON que leía `glob` coincide con la emulación desde el ZIP, y los resultados (`pts`, compras, ventas, resumen y
+  `ultimas_tx`, comparados como JSON) son idénticos en **54 tickers** (AAPL, NVDA, JPM, MELI, SPOT, META, CON, BRK.B,
+  MSFT, TSLA... y 40 al azar).
+* Form 4 y 13F: código antiguo, nuevo en frío y nuevo en caliente, uno tras otro con la misma caché HTTP de edgartools:
+  `assert_frame_equal(check_exact=True)` + `attrs` + resumen de `compras_insiders` **idénticos en los 5 tickers**.
+* Valor justo: `calcular_pisos_valoracion`, `extraer_entradas` y `calcular_escenarios` con memo (1 descarga) frente a 2
+  descargas: JSON idéntico para NVDA, AVGO, ASML y TSM.
+* Tests sin red: `tests/test_rendimiento_sec.py` (26 pruebas: caché frente a camino sin caché con floats cuyo resultado
+  depende del orden de la suma, corrupción, fallos no cacheados, orden `glob`, carpeta antigua borrada, memo, nube).
 
 ## 6. Diseño del almacenamiento (no calcular dos veces + historial)
 
@@ -245,3 +315,8 @@ congresistas). El detalle de Form 4 vive únicamente en el archivo pesado, que s
   reapertura se midió eligiendo AAPL en el selector.
 * Con la CPU saturada (otra compilación en paralelo), la paralelización de la SEC no aporta; su ganancia depende de
   que la red sea el cuello de botella.
+* La lista de 13F-HR de cada gestor se refresca cada 12 h: un 13F recién presentado tarda hasta 12 h en verse.
+* El límite de 9-10 peticiones/s es por proceso (limitador de edgartools); dos procesos de cálculo simultáneos podrían
+  sumar más.
+* La etiqueta de «Liberar espacio» en `app_ui.py` todavía dice «datos del Congreso descomprimidos» (ahora es el índice
+  de 1.75 MB).

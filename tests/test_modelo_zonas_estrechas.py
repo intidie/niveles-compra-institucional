@@ -31,13 +31,15 @@ def test_familias_explica_zonas_estrechas_con_valores_del_codigo():
     t = _txt("familias")
     assert f"{br.ANCHO_MAX_CLUSTER_PCT * 100:.0f} % del precio" in t
     assert "2 ATR" in t and "107,35" in t and "2026-11-25" in t
-    assert "no se usa como rango operativo" in t  # NUCLEO_OPERATIVO=False
+    assert ("activo como rango operativo" if br.NUCLEO_OPERATIVO else "no se usa como rango operativo") in t
     assert "raros" in t and "-3,7 pp" in t and "mejora demostrada" in t
 
 
 def test_nucleo_operativo_se_lee_del_codigo(monkeypatch):
     monkeypatch.setattr(br, "NUCLEO_OPERATIVO", True)
     assert "activo como rango operativo" in _txt("familias")
+    monkeypatch.setattr(br, "NUCLEO_OPERATIVO", False)
+    assert "no se usa como rango operativo" in _txt("familias")
 
 
 def test_limitaciones_honestas_sobre_score_y_absorcion():

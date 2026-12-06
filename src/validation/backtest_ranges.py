@@ -11,7 +11,8 @@ Metodo
   ATR semanal y, opcionalmente, <= ``ANCHO_MAX_CLUSTER_PCT`` del precio) y el rango primario es el cluster con mayor
   confluencia de familias de ancla bajo el precio (<= 30 % debajo). Variantes de precision (``ParamsZonas``): modo
   "ventana" (sin fusion en cadena), HVN/OB estrechados y rango operativo = nucleo del cluster (``lo_nucleo``/``hi_nucleo``;
-  ``lo_amplio``/``hi_amplio`` conservan el cluster completo). Ver el A/B en docs/METODOLOGIA.md.
+  ``lo_amplio``/``hi_amplio`` conservan el cluster completo). Vigente: nucleo operativo ponderado por el volumen del
+  perfil en el centro de cada ancla (``NUCLEO_PONDERACION = "volumen"``). Ver los A/B en docs/METODOLOGIA.md (8 y 8.5).
 * Orden limite GTC en r_sup con vigencia ``VIDA_ORDEN`` ruedas. Llenado si Low <= r_sup; precio de entrada =
   min(Open del dia, r_sup) (modela gaps a la baja).
 * Metricas: fill rate, absorcion (vela de rechazo vol > 1.35x SMA20 previa, cierre en el tercio superior,
@@ -56,7 +57,11 @@ HVN_SEMIANCHO_ATR = 0.5        # HVN = pico del nodo +- 0.5 ATR semanal (dentro 
 OB_ANCHO_MAX_ATR = 1.0         # ancho maximo de un Order Block (ATR semanal); None = completo (historico)
 OB_DESDE_TECHO = True          # el OB acotado conserva su borde superior (demanda: el que toca primero el precio)
 FRAC_MIN_EN_BANDA = 0.5        # descarta anclas con < 50 % de su rango dentro de la banda [-30 %, -0.5 %] (astillas); None = historico
-NUCLEO_OPERATIVO = False       # True: lo/hi = nucleo del cluster (lo_amplio/hi_amplio conservan el cluster completo)
+# Nucleo operativo ponderado por volumen (A/B IS/OOS 2026-12, 32 tickers x 10 anios, corte 2021-12-31; ver
+# docs/METODOLOGIA.md seccion 8.5): OOS la mediana del ancho del rango primario baja de 4.1 % a 1.9 % del precio con
+# fill -2.8 pp (IC95 [-3.9, -1.8]), bounce -2.2 pp, MAE60 y retornos 60/252 sin empeorar. Historico: False / "anclas".
+NUCLEO_OPERATIVO = True        # True: lo/hi = nucleo del cluster (lo_amplio/hi_amplio conservan el cluster completo)
+NUCLEO_PONDERACION = "volumen"  # "volumen": peso del ancla = densidad del perfil de volumen 5a en su centro; "anclas": 1
 NUCLEO_FRAC_PESO = 0.6         # el nucleo reune >= 60 % del peso de las anclas del cluster ("mayoria ponderada")
 NUCLEO_PAD_ATR = 0.1           # relleno del nucleo a cada lado de los centros extremos (ATR semanal)
 NUCLEO_ANCHO_MIN_ATR = 0.3     # ancho minimo del nucleo (ATR semanal)
@@ -91,6 +96,7 @@ class ParamsZonas:
     ob_desde_techo: bool = False          # True: un OB acotado conserva su borde superior (el que toca primero el precio)
     frac_min_en_banda: float | None = None  # descarta anclas con < esta fraccion de su rango dentro de [-30 %, -0.5 %]
     nucleo: bool = False                  # True: lo/hi operativos = nucleo (lo_amplio/hi_amplio conservan el cluster)
+    nucleo_ponderacion: str = "anclas"    # "anclas" (peso 1 por ancla) | "volumen" (densidad de volumen en el centro)
     nucleo_frac_peso: float = 0.6
     nucleo_pad_atr: float = 0.1
     nucleo_ancho_min_atr: float = 0.3
@@ -103,7 +109,7 @@ class ParamsZonas:
 
 PARAMS_HISTORICOS = dict(ancho_max_cluster_atr=3.0, ancho_max_cluster_pct=None, acotar_anclas=False,
                          hvn_semiancho_atr=None, ob_ancho_max_atr=None, ob_desde_techo=False,
-                         frac_min_en_banda=None, nucleo=False, modo="cadena")
+                         frac_min_en_banda=None, nucleo=False, nucleo_ponderacion="anclas", modo="cadena")
 
 
 def params_zonas(**kw) -> ParamsZonas:
@@ -112,7 +118,8 @@ def params_zonas(**kw) -> ParamsZonas:
     base = dict(ancho_puntual_atr=ANCHO_PUNTUAL_ATR, ancho_max_cluster_atr=ANCHO_MAX_CLUSTER_ATR,
                 ancho_max_cluster_pct=ANCHO_MAX_CLUSTER_PCT, modo=MODO_CLUSTER, acotar_anclas=ACOTAR_ANCLAS,
                 hvn_semiancho_atr=HVN_SEMIANCHO_ATR, ob_ancho_max_atr=OB_ANCHO_MAX_ATR, ob_desde_techo=OB_DESDE_TECHO,
-                frac_min_en_banda=FRAC_MIN_EN_BANDA, nucleo=NUCLEO_OPERATIVO, nucleo_frac_peso=NUCLEO_FRAC_PESO,
+                frac_min_en_banda=FRAC_MIN_EN_BANDA, nucleo=NUCLEO_OPERATIVO, nucleo_ponderacion=NUCLEO_PONDERACION,
+                nucleo_frac_peso=NUCLEO_FRAC_PESO,
                 nucleo_pad_atr=NUCLEO_PAD_ATR, nucleo_ancho_min_atr=NUCLEO_ANCHO_MIN_ATR)
     base.update(kw)
     return ParamsZonas(**base)
@@ -173,7 +180,19 @@ def anclas_pit(df: pd.DataFrame, params: ParamsZonas | None = None) -> tuple[lis
                 add("LOG", v)
     except Exception:  # noqa: BLE001
         pass
+    asignar_peso_volumen(anclas, d, atr)
     return anclas, px, atr
+
+
+def asignar_peso_volumen(anclas: list[dict], df: pd.DataFrame, atr: float) -> list[dict]:
+    """Anade a cada ancla ``peso_volumen`` = densidad del perfil de volumen fino (``vl.densidad_volumen``, 5 anios,
+    solo ``df``) en su ``centro``. Lo usa el nucleo con ``nucleo_ponderacion="volumen"``. Muta y devuelve ``anclas``."""
+    if not anclas:
+        return anclas
+    dens = vl.densidad_volumen(df, atr)
+    for a in anclas:
+        a["peso_volumen"] = vl.peso_volumen(dens, a.get("centro", (a["lo"] + a["hi"]) / 2.0))
+    return anclas
 
 
 def _estrechar(a: dict, atr: float, p: ParamsZonas, tope_ancho: float | None) -> dict:
@@ -272,9 +291,15 @@ def clusters_pit(anclas: list[dict], px: float, atr: float, params: ParamsZonas 
     (``lo_amplio``/``hi_amplio``) o, con ``params.nucleo``, su nucleo (``lo_nucleo``/``hi_nucleo``, siempre calculado).
     Trazabilidad: ``anclas`` (con su ``peso``), ``peso_total`` y ``anclas_nucleo`` (tipos cuyo centro cae en el nucleo).
     """
+    return clusters_banda(anclas, px, atr, px * (1 - DIST_MAX), px * (1 - DIST_MIN), params)
+
+
+def clusters_banda(anclas: list[dict], px: float, atr: float, piso: float, tope: float,
+                   params: ParamsZonas | None = None) -> list[dict]:
+    """Mismo metodo que ``clusters_pit`` (estrechar, regla de banda, agrupar, nucleo) dentro de la banda de precios
+    [``piso``, ``tope``]. ``clusters_pit`` = banda [-30 %, -0.5 %] bajo el precio (zonas activas); los niveles superados
+    (``src/levels/niveles_superados.py``) usan la banda sobre el precio con las mismas reglas."""
     p = params or params_zonas()
-    tope = px * (1 - DIST_MIN)
-    piso = px * (1 - DIST_MAX)
     w_max = p.ancho_max(px, atr)
     ventana = p.modo == "ventana"
     cand = []
@@ -293,12 +318,21 @@ def clusters_pit(anclas: list[dict], px: float, atr: float, params: ParamsZonas 
     for g in grupos:
         lo_a, hi_a = max(min(a["lo"] for a in g), piso), max(a["hi"] for a in g)
         fams = {a["familia"] for a in g}
-        lo_n, hi_n = _nucleo(g, atr, p, lo_a, hi_a)
+        pes = [a["peso"] for a in g]
+        if p.nucleo_ponderacion == "volumen":
+            vol = [max(float(a.get("peso_volumen", 0.0)), 0.0) for a in g]
+            if sum(vol) > 0:   # sin volumen en el perfil (todas las anclas fuera de los 5 anios): peso por ancla
+                pes = vol
+        tot = sum(pes)
+        for a, w in zip(g, pes):
+            a["peso_nucleo"] = float(w / tot) if tot > 0 else 0.0   # trazabilidad: peso relativo del ancla en el nucleo
+        lo_n, hi_n = _nucleo([{**a, "peso": w} for a, w in zip(g, pes)], atr, p, lo_a, hi_a)
         lo, hi = (lo_n, hi_n) if p.nucleo else (lo_a, hi_a)
         clusters.append({"lo": lo, "hi": hi, "lo_amplio": lo_a, "hi_amplio": hi_a, "lo_nucleo": lo_n, "hi_nucleo": hi_n,
                          "anclas": g, "n_anclas": len(g), "n_familias": len(fams), "familias": sorted(fams),
                          "tipos": sorted({a["tipo"] for a in g}), "peso_total": float(sum(a["peso"] for a in g)),
                          "anclas_nucleo": sorted(a["tipo"] for a in g if lo_n <= a["centro"] <= hi_n), "px": px,
+                         "nucleo_ponderacion": p.nucleo_ponderacion,
                          "dist_pct": (px - hi) / px, "ancho_pct": (hi - lo) / px,
                          "ancho_amplio_pct": (hi_a - lo_a) / px, "ancho_atr": (hi - lo) / atr})
     clusters.sort(key=lambda c: (c["lo"], c["hi"]))
@@ -313,11 +347,12 @@ def rango_primario(clusters: list[dict]) -> dict | None:
 
 
 def calcular_zonas_pit(df: pd.DataFrame, params: ParamsZonas | None = None) -> dict:
-    """API publica: zonas PIT con datos hasta la ultima fila de ``df``. Devuelve clusters y rango primario."""
+    """API publica: zonas PIT con datos hasta la ultima fila de ``df``. Devuelve clusters y rango primario, mas las
+    ``anclas`` (todas, sin filtrar por banda) para que los niveles superados reutilicen el mismo calculo."""
     p = params or params_zonas()
     anclas, px, atr = anclas_pit(df, p)
     cl = clusters_pit(anclas, px, atr, p)
-    return {"px": px, "atr_semanal": atr, "clusters": cl, "primario": rango_primario(cl)}
+    return {"px": px, "atr_semanal": atr, "clusters": cl, "primario": rango_primario(cl), "anclas": anclas}
 
 
 # --- Evaluacion de una orden ----------------------------------------------------------------------------
@@ -399,6 +434,8 @@ def backtest_ticker(tk: str, anios: int = ANIOS_BACKTEST, paso: int = PASO_REBAL
         try:
             if anclas_cache is not None and i0 in anclas_cache:
                 anclas, px_t, atr_t = anclas_cache[i0]
+                if p_z.nucleo_ponderacion == "volumen" and anclas and "peso_volumen" not in anclas[0]:
+                    asignar_peso_volumen(anclas, df.iloc[:i0 + 1], atr_t)   # cache anterior a la ponderacion (<= t)
             else:
                 anclas, px_t, atr_t = anclas_pit(df.iloc[:i0 + 1], p_z)  # <- unico dato visible: <= t
                 if anclas_cache is not None:

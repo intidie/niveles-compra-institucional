@@ -42,11 +42,12 @@ Reproducir con (PowerShell, desde la raiz del proyecto):
   agrupan en clusters por fusion en cadena (`MODO_CLUSTER = "cadena"`) con ancho <= `ANCHO_MAX_CLUSTER_ATR = 2.0` ATR
   semanal **y** <= `ANCHO_MAX_CLUSTER_PCT = 5 %` del precio (el menor de ambos topes; antes 3 ATR y sin tope relativo).
   Rango primario = cluster con mas familias de ancla (volumen, AVWAP, OB, swing, log-reg), luego mas anclas, luego mas cercano.
-* **Nucleo (disponible, no operativo):** cada cluster calcula ademas `lo_nucleo`/`hi_nucleo` (la sub-ventana de centros de
-  ancla mas estrecha que reune >= 60 % del peso, con relleno de 0.1 ATR y ancho minimo de 0.3 ATR) y conserva el rango
-  completo en `lo_amplio`/`hi_amplio`. `NUCLEO_OPERATIVO = False`: el rango operativo (`lo`/`hi`, el que se ordena y se
-  audita) es el cluster completo; con `True` pasaria a ser el nucleo. Existe tambien `MODO_CLUSTER = "ventana"` (sin
-  fusion en cadena). Ninguna de las dos opciones se usa en los resultados de este documento.
+* **Nucleo operativo ponderado por volumen (vigente desde 2026-12; A/B IS/OOS en 8.5):** el rango operativo (`lo`/`hi`,
+  el que se ordena, se audita y se muestra) es el nucleo del cluster: la sub-ventana de centros de ancla mas estrecha que
+  reune >= 60 % del peso, donde el peso de cada ancla es la densidad del perfil de volumen de 5 anios en su centro
+  (`NUCLEO_PONDERACION = "volumen"`), con relleno de 0.1 ATR y ancho minimo de 0.3 ATR. El cluster completo se conserva
+  en `lo_amplio`/`hi_amplio`. Las cifras de 8.2 son del diseno anterior (cluster completo). `MODO_CLUSTER = "ventana"`
+  sigue disponible y sin uso.
 * **Reproducir el diseno historico:** `params_zonas(**PARAMS_HISTORICOS)` (3 ATR, sin tope %, anclas sin acotar, HVN/OB
   completos, sin regla de banda) y pasarlo como `params=` a `backtest_ticker`. Las cifras del diseno historico solo se
   conservan, etiquetadas, en la seccion 8.
@@ -296,6 +297,34 @@ Pool documentado (6 tickers, 10 anios; recalculado con las mismas funciones; las
 Chequeos (cubiertos por `tests/test_zonas_precision.py`): ningun cluster supera el tope de ancho (ATR y %); una ancla mas ancha que el tope se acota y el OB conserva su techo; las astillas fuera de la banda se descartan; una cadena de anclas solapadas no forma una zona enorme; los rangos del backtest no dependen del futuro (`df.iloc[:i+1]`); `params_zonas(**PARAMS_HISTORICOS)` reproduce el comportamiento anterior. Ningun nivel depende del cierre del dia: todas las anclas siguen siendo perfil de volumen, swing lows, AVWAP, OB o log-reg.
 
 Limitaciones: (1) **sesgo de supervivencia**: tickers elegidos ex post, 10 anios alcistas; (2) **el mismo pool sirve para elegir y para evaluar**: los parametros se fijaron con el A/B sobre estos datos (los 6 del pool estan dentro de los 32), por lo que las cifras vigentes estan favorecidas por seleccion; no hay conjunto reservado (hold-out); (3) **solapamiento de ordenes**: ordenes mensuales con vida de 63 ruedas y retornos a 252 ruedas no son independientes y los intervalos y t-stat estan subestimados; (4) **parametros fijados por A/B**, no optimizados formalmente ni validados fuera de muestra; las diferencias de MAE y retorno de unas decimas de pp no son distinguibles del ruido; (5) la calibracion de pesos (4.1) usa el mismo pool y las mismas ordenes, y la absorcion que alimenta su mayor peso se observa despues de la entrada; (6) el pool de 6 y el A/B de 32 no son el mismo experimento (distinto universo), por eso difieren las cifras de fill y bounce.
+
+### 8.5 Nucleo operativo ponderado por volumen y niveles superados (2026-12)
+
+**Criterio fijado antes de ver resultados.** Universo: los 32 tickers de `regimen_backtest.UNIVERSO`, precios congelados, 10 anios walk-forward (paso 21, vida 63). Particion: IS = colocacion <= 2021-12-31, OOS = despues (el mismo corte de la seccion 9). Una variante se adopta solo si en OOS: (P) la mediana del ancho del rango primario baja >= 0.5 pp del precio o la mediana de MAE60 mejora >= 1 pp, sin que ninguna empeore (MAE60 <= 0.5 pp); (F) fill rate >= -3 pp y limite inferior del IC95 (bootstrap por bloques de ticker, 2000 remuestras) > -6 pp; (B) bounce >= -3 pp; (R) mediana de retorno a 60 y 252 ruedas >= -1 pp; (C) cobertura >= -3 pp; (S) en IS la precision mejora en el mismo sentido y (F) tambien se cumple. Si pasan varias, la de mayor mejora de precision OOS.
+
+Variantes (todas estructura acumulada; ningun parametro optimizado): V0 vigente (cluster completo); V1 nucleo por densidad de anclas (60 % del peso, peso 1 por ancla); V2 nucleo con cada ancla ponderada por la densidad del perfil de volumen de 5 anios en su centro (bin 0.05 ATR, suavizado 0.1 ATR); V3 "value area" de la zona (sub-ventana mas estrecha con >= 70 % del volumen del perfil dentro del cluster, convencion de Dalton); V4 perfil de anclas mas fino (bin 0.1 ATR, mismo suavizado en precio); V5 un cluster de una sola ancla no puede ser rango primario.
+
+| OOS (2022-2026) | V0 | V1 | V2 | V3 | V4 | V5 |
+|---|---|---|---|---|---|---|
+| Ordenes validas | 1695 | 1695 | 1695 | 1695 | 1696 | 1334 |
+| Cobertura | 96.4 % | 96.4 % | 96.4 % | 96.4 % | 96.4 % | 75.6 % |
+| Ancho primario mediana / p90 | 4.13 / 5.00 % | 1.86 / 3.04 % | 1.85 / 3.02 % | 2.75 / 3.63 % | 4.15 / 5.00 % | 4.22 / 4.97 % |
+| Fill rate (dif., IC95) | 41.6 % | -2.9 pp [-4.1, -1.8] | -2.8 pp [-3.9, -1.8] | -2.1 pp [-2.8, -1.4] | -0.5 pp [-1.1, 0.1] | -7.3 pp [-10.8, -4.4] |
+| Bounce | 60.0 % | 57.8 % | 57.8 % | 61.5 % | 60.8 % | 56.5 % |
+| Ret. mediana 60 / 252 | 4.6 / 20.2 % | 5.1 / 21.8 % | 5.1 / 21.8 % | 4.9 / 21.6 % | 4.5 / 20.7 % | 4.6 / 16.3 % |
+| MAE60 mediana / media | -8.2 / -10.9 % | -8.3 / -11.1 % | -8.2 / -11.0 % | -8.2 / -10.9 % | -8.2 / -10.9 % | -7.4 / -9.5 % |
+
+| IS (2016-2021) | V0 | V1 | V2 | V3 | V4 | V5 |
+|---|---|---|---|---|---|---|
+| Ancho primario mediana | 3.85 % | 1.68 % | 1.62 % | 2.49 % | 3.84 % | 3.98 % |
+| Fill rate (dif., IC95) | 26.4 % | -2.3 pp [-3.0, -1.6] | -2.3 pp [-3.0, -1.6] | -1.8 pp [-2.8, -1.0] | -0.6 pp [-1.1, -0.1] | -5.0 pp [-7.3, -2.8] |
+| Bounce | 59.6 % | 56.6 % | 56.7 % | 58.2 % | 59.2 % | 58.5 % |
+| Ret. mediana 60 / 252 | 8.9 / 28.7 % | 8.5 / 30.7 % | 8.6 / 30.5 % | 8.6 / 26.9 % | 8.9 / 28.8 % | 9.2 / 25.4 % |
+| MAE60 mediana | -7.8 % | -8.4 % | -8.3 % | -8.1 % | -7.8 % | -7.6 % |
+
+**Decision:** pasan V1, V2 y V3; V4 no mejora la precision (P) y V5 pierde fill y cobertura (F, C). Por la regla se adopta **V2** (`NUCLEO_OPERATIVO = True`, `NUCLEO_PONDERACION = "volumen"`): el ancho mediano OOS baja de 4.1 % a 1.9 % del precio (p90 de 5.0 % a 3.0 %) a cambio de -2.8 pp de fill y -2.2 pp de bounce (en parte mecanico: la invalidacion `r_inf x 0.97` queda mas cerca), sin peor MAE ni retornos. La version implementada anade una regla: si ninguna ancla del cluster tiene volumen en el perfil de 5 anios, el nucleo usa peso 1 por ancla; re-medida, OOS coincide con V2 salvo la mediana de ret60 (5.2 %) e IS salvo el bounce (56.5 %). V1 y V2 son practicamente identicos (0.01 pp de ancho): la conclusion robusta es que el nucleo estrecha la zona sin perdida material, no que el peso por volumen sea superior al peso por ancla. La mejora es de **precision del rango**, no de rendimiento: el MAE no mejora. El cluster completo sigue en `lo_amplio`/`hi_amplio` (y en `r_inf_amplio`/`r_sup_amplio` de cada zona de `main.py`), las anclas del nucleo en `anclas_nucleo` y el peso relativo de cada ancla en `peso_nucleo`. Limitaciones: 5 variantes probadas sobre el mismo OOS (comparaciones multiples), supervivencia y solapamiento de ordenes como en 8.4; la confluencia con valoracion (+-2 % del rango primario) y el ranking se calculan ahora sobre el nucleo, mas estrecho.
+
+**Niveles superados (informativos).** `src/levels/niveles_superados.py`: las mismas anclas y reglas (`backtest_ranges.clusters_banda`) en la banda [precio x 0.995, precio x 1.30]; un cluster cuenta como superado solo si el precio estuvo por encima (cierre > r_sup) y luego cerro bajo r_inf (`fecha_cruce` = ese primer cierre). En la app se anaden zonas de calculos guardados del ticker que el precio cerro por debajo despues de esa fecha y que hoy no quedan bajo el precio. No entran en el ranking, los scores, el reparto de capital ni el backtest (`res["zonas_superadas"]`, separado de `res["zonas"]`).
 
 ## 9. Modelo confluente filtrado por regimen (Weinstein + Mansfield)
 

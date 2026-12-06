@@ -72,7 +72,7 @@ def test_ancla_mas_ancha_que_el_tope_se_acota_y_ob_conserva_su_techo():
     c_hvn = next(c for c in cl if "HVN" in c["tipos"])
     assert c_hvn["lo"] <= 82.0 <= c_hvn["hi"]                # el HVN queda centrado en su pico
     c_ob = next(c for c in cl if "OB" in c["tipos"])
-    assert c_ob["hi"] == pytest.approx(92.0)                  # el OB conserva su borde superior (toca primero el precio)
+    assert c_ob["hi_amplio"] == pytest.approx(92.0)           # el OB conserva su borde superior (toca primero el precio)
     assert c_ob["lo"] == pytest.approx(90.0)                  # ancho = OB_ANCHO_MAX_ATR (1 ATR = 2)
 
 
@@ -134,7 +134,9 @@ def test_nucleo_dentro_del_rango_amplio_y_con_la_mayoria_ponderada():
     pesos = {a["tipo"]: a["peso"] for a in c["anclas"]}
     assert sum(pesos[t] for t in c["anclas_nucleo"]) >= 0.6 * c["peso_total"]
     assert "LOG" not in c["anclas_nucleo"]      # el outlier queda fuera del nucleo
-    assert (c["lo"], c["hi"]) == (c["lo_amplio"], c["hi_amplio"])   # por defecto lo/hi = rango amplio
+    assert (c["lo"], c["hi"]) == (c["lo_nucleo"], c["hi_nucleo"])   # por defecto (NUCLEO_OPERATIVO) lo/hi = nucleo
+    h = br.clusters_pit(_anclas_nucleo(), 100.0, 2.0, br.params_zonas(nucleo=False))[0]
+    assert (h["lo"], h["hi"]) == (h["lo_amplio"], h["hi_amplio"])   # sin nucleo: lo/hi = rango amplio
 
 
 def test_nucleo_operativo_reemplaza_lo_hi_y_conserva_el_amplio():
