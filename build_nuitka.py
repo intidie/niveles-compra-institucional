@@ -222,6 +222,7 @@ def opciones_nuitka(dir_trabajo: str, version: str, compilador: list[str] | None
         f"--output-dir={dir_trabajo}",
         f"--output-filename={NOMBRE_EXE}.exe",
         "--remove-output",
+        "--lto=no",  # LTO alarga mucho el enlazado de ~100 MB de modulos; el exe no lo necesita
         f"--product-name={PRODUCTO}",
         f"--company-name={EMPRESA}",
         f"--file-description={DESCRIPCION}",

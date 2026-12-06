@@ -321,7 +321,7 @@ def test_opciones_nuitka_contrato(tmp_path):
     for o in ("--standalone", "--assume-yes-for-downloads", "--windows-console-mode=disable",
               "--product-name=Niveles Institucionales", "--product-version=2.0.0.0",
               "--file-version=2.0.0.0", "--output-filename=NivelesInstitucionales.exe", "--mingw64",
-              "--include-package=src", "--include-module=main", "--include-package-data=nicegui",
+              "--include-package=src", "--include-module=main", "--lto=no", "--include-package-data=nicegui",
               "--nofollow-import-to=numba", "--nofollow-import-to=pytest", "--nofollow-import-to=plotly"):
         assert o in op, o
     assert "--onefile" not in op
