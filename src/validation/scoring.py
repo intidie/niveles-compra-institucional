@@ -36,9 +36,11 @@ import numpy as np
 import pandas as pd
 from scipy import stats
 
+from src.reporting import userdata
+
 AQUI = os.path.dirname(os.path.abspath(__file__))
 RUTA_PESOS = os.path.join(AQUI, "pesos_calibrados.json")
-CACHE = os.path.join(AQUI, "_cache")
+CACHE = userdata.dir_cache_modulo(__file__)  # src/validation/_cache desde codigo; directorio_cache() empaquetado
 
 COMPONENTES = ["respaldo_13f_form4", "stock_act", "absorcion", "backtest", "confluencia"]
 PESOS_PRIOR = {"respaldo_13f_form4": 0.25, "stock_act": 0.10, "absorcion": 0.20, "backtest": 0.30,

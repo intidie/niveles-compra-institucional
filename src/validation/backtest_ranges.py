@@ -35,6 +35,7 @@ import pandas as pd
 
 from src.levels import volume_liquidity as vl
 from src.levels.valuation_floors import bandas_log_regresion
+from src.reporting import userdata
 
 # --- Parametros (documentados en docs/METODOLOGIA.md) ----------------------------------------------
 TICKERS_DEFECTO = ["AAPL", "MSFT", "META", "OXY", "GOOGL", "UNH"]
@@ -66,7 +67,8 @@ VENTANA_ABS = 5
 BOUNCE_PCT, BOUNCE_VENTANA, BOUNCE_INVALIDA = 0.05, 20, 0.03
 HORIZONTES = (20, 60, 120, 252)
 MIN_BARRAS_WARMUP = 504        # 2 anios de historia antes del primer rango
-CACHE_DIR = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_cache")
+# Codigo fuente: src/validation/_cache. Empaquetado (carpeta de programa de solo lectura): userdata.directorio_cache().
+CACHE_DIR = userdata.dir_cache_modulo(__file__)
 
 FAMILIAS = {"POC": "volumen", "VAL": "volumen", "VAH": "volumen", "HVN": "volumen",
             "AVWAP": "avwap", "OB": "ob", "SWING": "swing", "LOG": "logreg"}

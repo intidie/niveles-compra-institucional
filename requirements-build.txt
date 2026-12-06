@@ -1,2 +1,5 @@
+# Dependencias de COMPILACION del ejecutable de Windows (python build_nuitka.py). Python 3.12.
 -r requirements.txt
-pyinstaller
+nuitka
+ordered-set
+zstandard

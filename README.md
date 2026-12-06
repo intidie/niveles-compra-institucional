@@ -1,20 +1,37 @@
 # Niveles de Compra Institucional
 
-[![Descargar para Windows](https://img.shields.io/badge/Descargar_para-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/intidie/niveles-compra-institucional/releases/latest)
+[![Descargar para Windows](https://img.shields.io/badge/Descargar_para-Windows-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/intidie/niveles-compra-institucional/releases/latest/download/NivelesInstitucionales-Setup.exe)
 
 Screener cuantitativo de niveles de compra de largo plazo anclados a estructuras acumuladas (perfil de volumen, VWAP
 anclado, order blocks, swing lows, valoración histórica/DCF) y auditados con backtesting de órdenes límite y datos
 institucionales de la SEC (13F, Form 4).
 
-## Descarga para Windows (1 clic)
+## Instalar en Windows
 
-1. Pulsa **Descargar para Windows** (arriba) y baja `NivelesInstitucionales-Windows.zip`.
-2. Descomprime el zip en una carpeta cualquiera.
-3. Ejecuta `NivelesInstitucionales.exe`. Se abre una ventana propia con la aplicación.
+1. Pulsa **Descargar para Windows** (arriba): baja directamente `NivelesInstitucionales-Setup.exe`, el instalador de la
+   última versión publicada (en [Releases](https://github.com/intidie/niveles-compra-institucional/releases/latest)
+   está también con la versión en el nombre, junto a un zip portable).
+2. Ejecuta el instalador. **No pide permisos de administrador**: se instala solo para tu usuario en
+   `%LOCALAPPDATA%\Programs\Niveles Institucionales` (puedes elegir otra carpeta), crea el acceso en el menú Inicio y,
+   si dejas marcada la casilla, en el Escritorio. Al terminar puede abrir la aplicación en su propia ventana.
+3. Requisitos: Windows 10 u 11 de 64 bits. La ventana usa **Microsoft Edge WebView2 Runtime**, que viene con Windows 11
+   y con los Windows 10 actualizados; si falta, el instalador avisa y ofrece abrir la
+   [página oficial de Microsoft](https://developer.microsoft.com/microsoft-edge/webview2/) para descargarlo.
 
-Aviso honesto: el ejecutable **no está firmado digitalmente**, así que Windows SmartScreen puede mostrar "Windows protegió
-su PC". Pulsa "Más información" y luego "Ejecutar de todos modos" si confías en el origen (este repositorio). Tu
-watchlist personalizada se guarda en `%APPDATA%\NivelesInstitucionales`.
+Aviso honesto: el instalador **no está firmado digitalmente**, así que Windows SmartScreen puede mostrar "Windows
+protegió su PC". Pulsa **Más información** y luego **Ejecutar de todas formas** si confías en el origen (este
+repositorio). El antivirus también puede tardar unos segundos en analizarlo la primera vez.
+
+**Tus datos.** La watchlist personal se guarda en `%APPDATA%\NivelesInstitucionales` y las cachés en
+`%LOCALAPPDATA%\NivelesInstitucionales`, fuera de la carpeta del programa: sobreviven a las actualizaciones y a la
+desinstalación.
+
+**Actualizar.** Descarga el instalador nuevo y ejecútalo encima: reemplaza la versión anterior en la misma carpeta y
+conserva tus datos. Si la aplicación está abierta, el instalador pide cerrarla (o la cierra él) antes de copiar.
+
+**Desinstalar.** Desde *Configuración → Aplicaciones → Aplicaciones instaladas → Niveles Institucionales →
+Desinstalar*. Por defecto **no** borra tus datos; marca la casilla "Eliminar también mis datos" si quieres quitarlos
+también.
 
 > No es asesoría financiera. El ranking organiza candidatos; no predice retornos (ver la pestaña **Modelo**).
 
@@ -73,7 +90,7 @@ ilustrativa. Detalle y cifras en la pestaña **Modelo** (sección 10). Es una im
 
 ### Local vs presentación en Render
 
-| | Local (`python app_ui.py` o el .exe) | Presentación en Render (variable `PORT`) |
+| | Local (`python app_ui.py` o la app instalada) | Presentación en Render (variable `PORT`) |
 |---|---|---|
 | Historial | 10 años (`periodo=10y`), serie de valor justo de 10 años | 3 años (`periodo=3y`), serie de 3 años |
 | Caché | SQLite en disco (entradas, `info`, ^TNX, serie) | Sin caché en disco; `gc.collect()` tras cada consulta |
@@ -83,21 +100,17 @@ ilustrativa. Detalle y cifras en la pestaña **Modelo** (sección 10). Es una im
 La nube es un visor ligero para presentar (512 MB); el uso serio es local. Los gráficos de Valor Justo usan Apache ECharts
 (incluido en NiceGUI) y el de Análisis TradingView Lightweight Charts: ambos se sirven sin CDN, funcionan sin conexión.
 
-### Acceso directo en el Escritorio (Windows)
+### Acceso directo para desarrollo (opcional)
 
-Para abrir la app con doble clic y sin ventana de consola:
+Solo para quien ejecuta desde el código; los usuarios deben usar el instalador. `crear_acceso_directo.ps1` crea
+`Niveles Institucionales.lnk` en el Escritorio, que lanza `.venv\Scripts\pythonw.exe app_ui.py` sin consola (requiere
+el entorno virtual de la sección siguiente):
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\crear_acceso_directo.ps1
 ```
 
-Crea `Niveles Institucionales.lnk` en tu Escritorio (la ruta real de `[Environment]::GetFolderPath('Desktop')`, que
-respeta OneDrive y otras redirecciones). Ejecuta `.venv\Scripts\pythonw.exe app_ui.py` desde la carpeta del repositorio
-(la deduce de la ubicación del script), con ventana normal (`WindowStyle = 1`; `pythonw` no abre consola) y usando el
-icono de `pythonw.exe`. Abre una ventana de escritorio nativa si `pywebview` está instalado en `.venv` (viene en
-`requirements.txt`); si no, abre la app en el navegador en http://127.0.0.1:8080. Requiere haber
-creado el entorno virtual (ver abajo); si falta `pythonw.exe` o `app_ui.py` el script se detiene con un mensaje claro.
-Como `pythonw` no tiene consola, `app_ui.py` redirige la salida estándar a un dispositivo nulo al arrancar.
+Si después instalas la aplicación, el instalador crea accesos con el mismo nombre que apuntan al ejecutable instalado.
 
 ## Ejecución desde código
 
@@ -146,13 +159,37 @@ python -m pytest -q -W default
 
 Los tests no usan red ni abren servidor y aíslan el directorio de datos de usuario en una carpeta temporal.
 
-## Crear el ejecutable de Windows
+## Arquitectura de la versión de escritorio
+
+- **Interfaz**: NiceGUI en modo nativo; la ventana la abre **pywebview**, que en Windows usa WebView2 (Edge). Con la
+  variable `PORT` la misma app funciona como servidor web sin ventana (Render y pruebas de humo con `GET /health`).
+- **Compilación**: **Nuitka** convierte la app en un ejecutable nativo *standalone* (`python build_nuitka.py` →
+  `dist/NivelesInstitucionales/NivelesInstitucionales.exe`, sin consola).
+- **Instalador**: **Inno Setup** (`installer/NivelesInstitucionales.iss`) empaqueta esa carpeta en
+  `NivelesInstitucionales-Setup-<versión>.exe`: instalación por usuario sin administrador, desinstalador registrado en
+  "Aplicaciones instaladas", asistente en español e inglés y comprobación de WebView2.
+- **Versión única**: `src/__version__.py`; la leen la compilación, el instalador y la UI.
+
+## Crear el instalador de Windows
 
 ```bash
 pip install -r requirements-build.txt
-pyinstaller build.spec --noconfirm   # genera dist/NivelesInstitucionales/NivelesInstitucionales.exe (modo onedir)
+python build_nuitka.py                                            # dist/NivelesInstitucionales/ (Nuitka compila a C: tarda)
+iscc /DMyAppVersion=X.Y.Z installer\NivelesInstitucionales.iss   # dist/installer/NivelesInstitucionales-Setup-X.Y.Z.exe
 ```
 
-Publicar un release: crea un tag `vX.Y.Z` y súbelo; el workflow `.github/workflows/release-windows.yml` compila, ejecuta
-una prueba de humo (`/health`) y adjunta `NivelesInstitucionales-Windows.zip` al release. También puede lanzarse a mano
-(`workflow_dispatch`), en cuyo caso el zip queda como artefacto del workflow.
+`iscc` es el compilador de línea de comandos de [Inno Setup 6](https://jrsoftware.org/isinfo.php). Sin
+`/DMyAppVersion` el script lee la versión de `src/__version__.py`.
+
+Publicar un release: actualiza `src/__version__.py`, crea el tag `vX.Y.Z` con esa misma versión y súbelo. El workflow
+`.github/workflows/release-windows.yml` verifica que el tag coincide con la versión (si no, falla), ejecuta los tests,
+compila con Nuitka (con caché entre ejecuciones), prueba el `.exe` (`/health`), compila el instalador, lo prueba
+(instalación silenciosa, `/health` del exe instalado y desinstalación silenciosa) y adjunta al release:
+
+- `NivelesInstitucionales-Setup-X.Y.Z.exe` (con versión, para el historial);
+- `NivelesInstitucionales-Setup.exe` (la misma copia con nombre fijo: es la que descarga el botón de arriba mediante
+  `releases/latest/download/NivelesInstitucionales-Setup.exe`, una URL estable que GitHub redirige al release marcado
+  como *latest*; por eso cada release debe llevar un archivo con exactamente ese nombre);
+- `NivelesInstitucionales-X.Y.Z-portable.zip` (la carpeta compilada, sin instalar).
+
+También puede lanzarse a mano (`workflow_dispatch`); entonces los archivos quedan como artefactos del workflow.

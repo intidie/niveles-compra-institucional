@@ -106,6 +106,9 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--mostrar", action="store_true", help="Muestra el grafico en pantalla (plt.show)")
     p.add_argument("--salida", type=str, default=None, help="Directorio de salida (def. ./resultados o /content/resultados)")
     p.add_argument("--formato", choices=["csv", "json", "both"], default="both", help="Formato de exportacion")
+    p.add_argument("--historial", action="store_true",
+                   help="Reutiliza un calculo guardado vigente (mismo historial que la app) y guarda los nuevos "
+                        "(ficha PNG + resumen JSON en el directorio de datos del usuario)")
 
     return p
 
@@ -340,6 +343,26 @@ def nombres_componentes(claves) -> str:
     return ", ".join(NOMBRES_COMPONENTES.get(k, k) for k in claves)
 
 
+def _lanzar_consultas_sec(ticker: str) -> dict:
+    """Lanza Form 4, 13F y STOCK Act en 3 hilos y devuelve ``{etapa: Future}``. Las funciones se resuelven del modulo en
+    el momento (los tests las sustituyen con monkeypatch). Cada consulta usa sus propios timeouts de red;
+    ``_resultado_sec`` espera su resultado y relanza su excepcion en el hilo llamador (mismo manejo de errores)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from src.data import sec_edgar, stock_act
+    ex = ThreadPoolExecutor(max_workers=3, thread_name_prefix="sec")
+    try:
+        return {"form4": ex.submit(sec_edgar.compras_insiders, ticker),
+                "13f": ex.submit(sec_edgar.obtener_13f_ticker, ticker),
+                "stock_act": ex.submit(stock_act.consultar_flujo_congreso_stock_act, ticker)}
+    finally:
+        ex.shutdown(wait=False)      # los hilos terminan solos al acabar su consulta
+
+
+def _resultado_sec(pendientes: dict, etapa: str):
+    """Resultado de una consulta lanzada por ``_lanzar_consultas_sec`` (relanza su excepcion)."""
+    return pendientes[etapa].result()
+
+
 def _info_mercado(ticker: str, tk_obj, obtener_info) -> dict:
     """``info`` de yfinance. Local: con cache de 6 h en disco (menos peticiones); nube: directo, sin disco."""
     try:
@@ -394,6 +417,10 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
         return res
     res["df"] = df
     res["precio_actual"] = float(df["Close"].iloc[-1])
+    # SEC (Form 4, 13F) y STOCK Act solo dependen del ticker y son E/S de red: se lanzan YA en hilos y se recogen en el
+    # paso 4 en el mismo orden de siempre (mismos avisos/errores, mismo resultado), solapados con zonas, regimen,
+    # valoracion y backtest. Ver docs/RENDIMIENTO.md.
+    pendientes_sec = _lanzar_consultas_sec(ticker) if sec else None
     info = _info_mercado(ticker, tk_obj, obtener_info)
     try:
         res["earnings"] = verificar_proximidad_earnings(tk_obj)
@@ -466,16 +493,14 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
         log("consultando SEC EDGAR / STOCK Act")
         form4_ok = r13_ok = True
         try:
-            from src.data.sec_edgar import compras_insiders
-            f4, ins = compras_insiders(ticker)
+            f4, ins = _resultado_sec(pendientes_sec, "form4")
             res["form4"], res["insiders"] = f4, ins
         except Exception as e:  # noqa: BLE001
             form4_ok = False
             err("form4", e)
         r13 = None
         try:
-            from src.data.sec_edgar import obtener_13f_ticker
-            r13 = obtener_13f_ticker(ticker)
+            r13 = _resultado_sec(pendientes_sec, "13f")
             res["r13f"] = r13
             fallidos, consultados = info_consulta_13f(r13)
             res["r13f_fallidos"], res["r13f_consultados"] = fallidos, consultados
@@ -486,8 +511,7 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
         respaldo = construir_respaldo(res.get("insiders"), form4_ok, r13, r13_ok)
         res["respaldo13f"] = respaldo
         try:
-            from src.data.stock_act import consultar_flujo_congreso_stock_act
-            stock = consultar_flujo_congreso_stock_act(ticker)
+            stock = _resultado_sec(pendientes_sec, "stock_act")
             res["stock_act"] = {k: v for k, v in stock.items() if k != "ultimas_tx"}
             aviso = aviso_stock_act(stock)
             if aviso:
@@ -501,11 +525,16 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
     if backtest and prim:
         try:
             from src.validation import backtest_ranges as br
-            log(f"backtest walk-forward {anios_backtest}a (puede tardar)")
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore")
-                ordenes = br.backtest_ticker(ticker, anios_backtest, df=df, verbose=False)
-            bt = br.resumen(ordenes) if len(ordenes) else {}
+            from src.reporting.cache_resultados import backtest_cacheado
+
+            def _bt() -> dict:
+                log(f"backtest walk-forward {anios_backtest}a (puede tardar)")
+                with warnings.catch_warnings():
+                    warnings.simplefilter("ignore")
+                    ordenes = br.backtest_ticker(ticker, anios_backtest, df=df, verbose=False)
+                return br.resumen(ordenes) if len(ordenes) else {}
+            # Mismos precios (huella OHLCV) + mismos anios + mismo codigo => mismo resumen: se reutiliza (SQLite local)
+            bt, _bt_cache = backtest_cacheado(ticker, anios_backtest, df, _bt)
             res["backtest_resumen"] = bt
             res["anios_backtest"] = anios_backtest
             res["n_ordenes"], res["n_fills"] = int(bt.get("n_ordenes", 0)), int(bt.get("n_fills", 0))
@@ -623,13 +652,56 @@ def _liviano(r: dict) -> dict:
     return out
 
 
+def analizar_con_historial(ticker: str, capital: float, kw: dict, almacen=None) -> dict:
+    """``analizar_ticker`` sin calcular dos veces: si el historial de la app (``src/reporting/historial.py``) tiene un
+    calculo vigente (``cache_resultados.evaluar_frescura``) con parametros compatibles, lo devuelve (capital reasignado);
+    si no, calcula y guarda el resultado (ficha PNG + resumen JSON + pesados). Un fallo del historial nunca impide
+    el analisis. En la ficha del CLI solo va el valor justo del motor propio (el modo InvestingPro lo calcula la app)."""
+    from src.reporting import cache_resultados as cr
+    from src.reporting import historial as hi
+    params = cr.parametros_analisis(kw.get("periodo", "10y"), kw.get("anios_backtest", 5), kw.get("backtest", True),
+                                    kw.get("sec", True), True)
+    try:
+        alm = almacen or hi.almacen_por_defecto()
+        meta = alm.ultimo_resumen(ticker)
+        if meta and cr.evaluar_frescura(meta, params, cr.cargar_politica())[0]:
+            c = alm.cargar(ticker, meta["id"])
+            if c is not None:
+                print(f"  {ticker}: calculo guardado vigente ({hi.fecha_legible(meta['calculado_en'])}); no se recalcula")
+                r = c["res"]
+                r["capital"] = capital
+                asignar_capital(r["zonas"], capital)
+                return r
+    except Exception as e:  # noqa: BLE001
+        print(f"  [!] historial no disponible: {e}")
+        alm = None
+    r = analizar_ticker(ticker, capital, **kw)
+    if alm is not None and r.get("precio_actual") is not None:
+        esc = None
+        try:
+            from src.levels import fair_value as fv
+            if r.get("entradas_valoracion"):
+                p = fv.ParametrosValoracion()
+                esc = fv.calcular_escenarios(fv.EntradasValoracion.desde_dict(r["entradas_valoracion"]), p, None,
+                                             p.margen_seguridad, r["precio_actual"])
+        except Exception:  # noqa: BLE001
+            esc = None
+        try:
+            alm.guardar(r, params, esc, None, ficha=alm.en_disco)
+        except Exception as e:  # noqa: BLE001
+            print(f"  [!] no se pudo guardar en el historial: {e}")
+    return r
+
+
 def main(argv=None) -> int:
     args = parse_args(argv)
     from src.reporting.exporter import exportar_resultados
     kw = dict(periodo=args.periodo, anios_backtest=args.anios_backtest, backtest=not args.sin_backtest,
               sec=not args.sin_sec)
+    analizar = (lambda t: analizar_con_historial(t, args.capital, kw)) if args.historial else \
+        (lambda t: analizar_ticker(t, args.capital, **kw))
     if args.ticker:
-        r = analizar_ticker(args.ticker, args.capital, **kw)
+        r = analizar(args.ticker)
         imprimir_individual(r)
         if not args.sin_grafico:
             try:
@@ -651,7 +723,7 @@ def main(argv=None) -> int:
     print(f"Escaneando {len(tickers)} activos...")
     resultados = []
     for t in tickers:
-        resultados.append(analizar_ticker(t, args.capital, **kw))
+        resultados.append(analizar(t))
     top = ordenar_ranking([r for r in resultados if r["precio_actual"] is not None])[:args.top]
     imprimir_ranking(top, args.capital)
     fallidos = [r["ticker"] for r in resultados if r["precio_actual"] is None]

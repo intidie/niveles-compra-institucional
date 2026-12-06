@@ -253,8 +253,12 @@ def _version_codigo(base: str = "fv-esc-1") -> str:
         import hashlib
         with open(__file__, "rb") as fh:
             return f"{base}-{hashlib.md5(fh.read()).hexdigest()[:8]}"
-    except OSError:     # congelado (PyInstaller) o sin fuente: se usa solo la base
-        return base
+    except OSError:     # empaquetado (PyInstaller/Nuitka, sin .py): base + version de la app (invalida al actualizar)
+        try:
+            from src.__version__ import __version__
+            return f"{base}-app{__version__}"
+        except ImportError:
+            return base
 
 
 VERSION_CODIGO = _version_codigo()

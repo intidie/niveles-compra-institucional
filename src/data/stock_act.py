@@ -9,9 +9,12 @@ import time
 import urllib.request
 import zipfile
 
+from src.reporting import userdata
+
 REPO_URL = "https://github.com/kadoa-org/congress-trading-monitor"
 ZIP_URL = REPO_URL + "/archive/refs/heads/main.zip"
-REPO_DIR_DEFAULT = os.path.join(os.path.dirname(os.path.abspath(__file__)), "_cache", "congress-trading-monitor")
+# Codigo fuente: src/data/_cache/...; empaquetado: userdata.directorio_cache() (la carpeta del programa es de solo lectura).
+REPO_DIR_DEFAULT = userdata.dir_cache_modulo(__file__, "congress-trading-monitor")
 
 logger = logging.getLogger(__name__)
 

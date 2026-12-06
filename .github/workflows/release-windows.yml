@@ -1,3 +1,16 @@
+# Compila la app de escritorio (NiceGUI nativo + pywebview) con Nuitka, la empaqueta con Inno Setup y publica el
+# instalador en GitHub Releases.
+#
+# - Disparadores: tag vX.Y.Z (publica el release) y workflow_dispatch (solo artefactos del workflow).
+# - La version del tag debe coincidir con src/__version__.py; si no, falla antes de compilar.
+# - Se publican DOS copias del instalador: NivelesInstitucionales-Setup-<version>.exe (historico) y
+#   NivelesInstitucionales-Setup.exe (nombre fijo, sin version) para que la URL estable
+#   https://github.com/intidie/niveles-compra-institucional/releases/latest/download/NivelesInstitucionales-Setup.exe
+#   del README descargue siempre el ultimo instalador. Ademas un zip portable de la carpeta compilada.
+# - Tiempo esperado: la primera compilacion de Nuitka (pandas, scipy, matplotlib, NiceGUI...) tarda del orden de
+#   40-70 min en windows-latest; con la cache de Nuitka restaurada (ccache/clcache, compilador descargado y modulos
+#   ya compilados) baja a ~15-30 min. timeout-minutes amplio por eso.
+# - Las actions estan fijadas por SHA de commit (comentario con la version). Sin secretos propios: solo GITHUB_TOKEN.
 name: Release Windows
 
 on:
@@ -11,20 +24,40 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
+    timeout-minutes: 120
     permissions:
-      contents: write  # necesario para crear el release y adjuntar el zip
+      contents: write  # necesario para crear el release y adjuntar el instalador
+    env:
+      PYTHONUTF8: "1"
+      INNO_SETUP_CHOCO_VERSION: "6.7.1"
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
 
       - name: Python 3.12
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: "3.12"
           cache: pip
-          cache-dependency-path: requirements-build.txt
+          cache-dependency-path: |
+            requirements.txt
+            requirements-build.txt
 
-      - name: Instalar dependencias y PyInstaller
+      - name: Verificar version (tag == src/__version__.py)
+        id: version
+        shell: pwsh
+        run: |
+          $v = (python -I -c "import runpy; print(runpy.run_path('src/__version__.py')['__version__'])").Trim()
+          if ($LASTEXITCODE -ne 0) { throw "No se pudo leer src/__version__.py" }
+          if ($v -notmatch '^\d+\.\d+\.\d+$') { throw "Version '$v' no tiene formato X.Y.Z" }
+          if ($env:GITHUB_REF_TYPE -eq 'tag') {
+            $tag = $env:GITHUB_REF_NAME
+            if ($tag -ne "v$v") { throw "El tag '$tag' no coincide con src/__version__.py ('$v'): se esperaba 'v$v'" }
+          }
+          Write-Host "Version: $v"
+          "version=$v" >> $env:GITHUB_OUTPUT
+
+      - name: Instalar dependencias de compilacion
         shell: pwsh
         run: |
           python -m pip install --upgrade pip
@@ -34,49 +67,134 @@ jobs:
         shell: pwsh
         run: python -m pytest -q -W default
 
-      - name: Compilar con PyInstaller
-        shell: pwsh
-        run: python -m PyInstaller build.spec --noconfirm
-
-      - name: Prueba de humo del .exe (/health)
+      - name: Preparar cache de Nuitka
         shell: pwsh
         run: |
-          $env:PORT = "18080"
-          $env:NIVELES_DATA_DIR = Join-Path $env:RUNNER_TEMP "niveles-humo"
-          $p = Start-Process -FilePath "dist\NivelesInstitucionales\NivelesInstitucionales.exe" -PassThru
-          $ok = $false
-          try {
-            for ($i = 0; $i -lt 60; $i++) {
-              Start-Sleep -Seconds 2
-              try {
-                $r = Invoke-WebRequest -Uri "http://127.0.0.1:18080/health" -UseBasicParsing -TimeoutSec 5
-                if ($r.StatusCode -eq 200 -and $r.Content -match '"status"\s*:\s*"ok"') { $ok = $true; break }
-              } catch { }
-            }
-            if ($ok) {
-              $pagina = Invoke-WebRequest -Uri "http://127.0.0.1:18080/" -UseBasicParsing -TimeoutSec 30
-              if ($pagina.StatusCode -ne 200) { $ok = $false }
-            }
-          } finally {
-            Get-Process -Name "NivelesInstitucionales" -ErrorAction SilentlyContinue | Stop-Process -Force
-          }
-          if (-not $ok) { throw "El .exe no respondio en /health" }
-          Write-Host "Humo OK"
+          $dir = Join-Path $env:RUNNER_TEMP "nuitka-cache"
+          New-Item -ItemType Directory -Force $dir | Out-Null
+          "NUITKA_CACHE_DIR=$dir" >> $env:GITHUB_ENV
 
-      - name: Comprimir
-        shell: pwsh
-        run: Compress-Archive -Path "dist\NivelesInstitucionales" -DestinationPath "NivelesInstitucionales-Windows.zip" -Force
-
-      - name: Subir artefacto
-        uses: actions/upload-artifact@v4
+      - name: Restaurar cache de Nuitka
+        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with:
-          name: NivelesInstitucionales-Windows
-          path: NivelesInstitucionales-Windows.zip
+          path: ${{ runner.temp }}\nuitka-cache
+          key: nuitka-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'requirements-build.txt') }}-${{ github.run_id }}
+          restore-keys: |
+            nuitka-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'requirements-build.txt') }}-
+            nuitka-${{ runner.os }}-py312-
+
+      - name: Compilar con Nuitka
+        id: compilar
+        shell: pwsh
+        timeout-minutes: 100
+        run: |
+          python build_nuitka.py
+          if ($LASTEXITCODE -ne 0) { throw "build_nuitka.py fallo ($LASTEXITCODE)" }
+          if (-not (Test-Path "dist\NivelesInstitucionales\NivelesInstitucionales.exe")) { throw "Falta dist\NivelesInstitucionales\NivelesInstitucionales.exe" }
+
+      # Se guarda aunque fallen pasos posteriores para no perder una compilacion larga.
+      - name: Guardar cache de Nuitka
+        if: always() && steps.compilar.outcome != 'skipped'
+        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
+        with:
+          path: ${{ runner.temp }}\nuitka-cache
+          key: nuitka-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'requirements-build.txt') }}-${{ github.run_id }}
+
+      - name: Prueba de humo del .exe compilado (/health)
+        shell: pwsh
+        run: >-
+          ./installer/humo_health.ps1
+          -Exe "dist\NivelesInstitucionales\NivelesInstitucionales.exe"
+          -Port 18080
+          -DataDir (Join-Path $env:RUNNER_TEMP "niveles-humo-dist")
+
+      # windows-latest suele traer Inno Setup 6 preinstalado; si no, se instala con Chocolatey en version fijada.
+      - name: Localizar o instalar Inno Setup (iscc)
+        shell: pwsh
+        run: |
+          function Buscar-Iscc {
+            $c = Get-Command iscc.exe -ErrorAction SilentlyContinue
+            if ($c) { return $c.Source }
+            foreach ($p in @("${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe", "$env:ProgramFiles\Inno Setup 6\ISCC.exe")) {
+              if (Test-Path $p) { return $p }
+            }
+            return $null
+          }
+          $iscc = Buscar-Iscc
+          if (-not $iscc) {
+            Write-Host "Inno Setup no esta preinstalado: choco install innosetup $env:INNO_SETUP_CHOCO_VERSION"
+            choco install innosetup --version=$env:INNO_SETUP_CHOCO_VERSION -y --no-progress
+            if ($LASTEXITCODE -ne 0) { throw "choco install innosetup fallo" }
+            $iscc = Buscar-Iscc
+          }
+          if (-not $iscc) { throw "No se encontro ISCC.exe" }
+          Write-Host "ISCC: $iscc"
+          "ISCC=$iscc" >> $env:GITHUB_ENV
+
+      - name: Compilar el instalador (Inno Setup)
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          & $env:ISCC "/DMyAppVersion=$v" "installer\NivelesInstitucionales.iss"
+          if ($LASTEXITCODE -ne 0) { throw "iscc fallo ($LASTEXITCODE)" }
+          $versionado = "dist\installer\NivelesInstitucionales-Setup-$v.exe"
+          if (-not (Test-Path $versionado)) { throw "Falta $versionado" }
+          # Copia con nombre fijo para la URL estable releases/latest/download/NivelesInstitucionales-Setup.exe
+          Copy-Item $versionado "dist\installer\NivelesInstitucionales-Setup.exe" -Force
+          Compress-Archive -Path "dist\NivelesInstitucionales" -DestinationPath "dist\installer\NivelesInstitucionales-$v-portable.zip" -Force
+          Get-ChildItem dist\installer | Format-Table Name, Length
+
+      - name: Prueba de humo del instalador (instalar, /health, desinstalar)
+        shell: pwsh
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          $setup = Resolve-Path "dist\installer\NivelesInstitucionales-Setup-$v.exe"
+          $dir = Join-Path $env:RUNNER_TEMP "ni-instalado"
+          $log = Join-Path $env:RUNNER_TEMP "ni-setup.log"
+          $p = Start-Process -FilePath $setup -Wait -PassThru -ArgumentList @(
+            "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-",
+            "/DIR=`"$dir`"", "/MERGETASKS=`"!desktopicon`"", "/LOG=`"$log`"")
+          if ($p.ExitCode -ne 0) { Get-Content $log -ErrorAction SilentlyContinue; throw "El instalador termino con codigo $($p.ExitCode)" }
+          $exe = Join-Path $dir "NivelesInstitucionales.exe"
+          if (-not (Test-Path $exe)) { throw "El instalador no dejo $exe" }
+          if (-not (Test-Path (Join-Path $dir "unins000.exe"))) { throw "Falta unins000.exe" }
+          $lnk = Join-Path ([Environment]::GetFolderPath('Programs')) "Niveles Institucionales.lnk"
+          if (-not (Test-Path $lnk)) { throw "Falta el acceso directo del menu Inicio" }
+
+          ./installer/humo_health.ps1 -Exe $exe -Port 18081 -DataDir (Join-Path $env:RUNNER_TEMP "niveles-humo-instalado")
+
+          # Los datos del usuario deben sobrevivir a la desinstalacion (sin /DELETEUSERDATA).
+          $datos = Join-Path $env:APPDATA "NivelesInstitucionales"
+          New-Item -ItemType Directory -Force $datos | Out-Null
+          Set-Content (Join-Path $datos "marcador-ci.txt") "ci"
+
+          $u = Start-Process -FilePath (Join-Path $dir "unins000.exe") -Wait -PassThru -ArgumentList @("/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART")
+          if ($u.ExitCode -ne 0) { throw "El desinstalador termino con codigo $($u.ExitCode)" }
+          # El desinstalador se relanza desde %TEMP%: se espera a que la carpeta desaparezca.
+          for ($i = 0; $i -lt 60 -and (Test-Path $dir); $i++) { Start-Sleep -Seconds 1 }
+          if (Test-Path $dir) { Get-ChildItem -Recurse $dir | Select-Object -First 20 FullName; throw "La carpeta de instalacion sigue existiendo tras desinstalar" }
+          if (Test-Path $lnk) { throw "El acceso directo del menu Inicio sigue existiendo" }
+          if (-not (Test-Path (Join-Path $datos "marcador-ci.txt"))) { throw "La desinstalacion borro los datos del usuario" }
+          Write-Host "Humo del instalador OK"
+
+      - name: Subir artefactos del workflow
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: NivelesInstitucionales-${{ steps.version.outputs.version }}-Windows
+          path: |
+            dist/installer/NivelesInstitucionales-Setup-${{ steps.version.outputs.version }}.exe
+            dist/installer/NivelesInstitucionales-Setup.exe
+            dist/installer/NivelesInstitucionales-${{ steps.version.outputs.version }}-portable.zip
           if-no-files-found: error
 
       - name: Publicar en GitHub Releases (solo con tag)
         if: startsWith(github.ref, 'refs/tags/v')
-        uses: softprops/action-gh-release@v2
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
         with:
-          files: NivelesInstitucionales-Windows.zip
+          files: |
+            dist/installer/NivelesInstitucionales-Setup-${{ steps.version.outputs.version }}.exe
+            dist/installer/NivelesInstitucionales-Setup.exe
+            dist/installer/NivelesInstitucionales-${{ steps.version.outputs.version }}-portable.zip
+          fail_on_unmatched_files: true
           generate_release_notes: true
+          make_latest: "true"
