@@ -26,13 +26,43 @@ def en_nube() -> bool:
     return "PORT" in os.environ
 
 
+def _info_nuitka():
+    """Objeto ``__compiled__`` que Nuitka inyecta en cada modulo compilado (None al ejecutar desde codigo fuente)."""
+    return globals().get("__compiled__")
+
+
+def modo_empaquetado() -> str | None:
+    """``"pyinstaller"``, ``"nuitka"`` (standalone), ``"congelado"`` (otro empaquetador con ``sys.frozen``) o None
+    (codigo fuente, incluido Nuitka en modo acelerado no standalone, que usa los archivos del repo)."""
+    if getattr(sys, "frozen", False) and hasattr(sys, "_MEIPASS"):
+        return "pyinstaller"
+    info = _info_nuitka()
+    if info is not None and (getattr(info, "standalone", False) or getattr(info, "onefile", False)):
+        return "nuitka"
+    if getattr(sys, "frozen", False):
+        return "congelado"
+    return None
+
+
 def congelado() -> bool:
-    return bool(getattr(sys, "frozen", False))
+    """True si corre como ejecutable empaquetado (PyInstaller o Nuitka standalone). Entonces la carpeta del programa
+    se trata como de SOLO LECTURA (puede estar en Program Files) y toda escritura va a ``directorio_datos()`` /
+    ``directorio_cache()``."""
+    return modo_empaquetado() is not None
 
 
 def raiz_recursos() -> str:
-    if congelado():
-        return getattr(sys, "_MEIPASS", os.path.dirname(sys.executable))
+    """Raiz de los recursos empaquetados (``static/``, ``docs/``, ``watchlist.csv``, JSON de ``src/validation``).
+
+    PyInstaller: ``sys._MEIPASS`` (``_internal`` en onedir). Nuitka standalone: la carpeta del exe
+    (``__compiled__.containing_dir``; los datos se copian junto al exe). Codigo fuente: la raiz del repo."""
+    modo = modo_empaquetado()
+    if modo == "pyinstaller":
+        return sys._MEIPASS  # type: ignore[attr-defined]
+    if modo == "nuitka":
+        return getattr(_info_nuitka(), "containing_dir", None) or os.path.dirname(os.path.abspath(sys.argv[0]))
+    if modo == "congelado":
+        return os.path.dirname(sys.executable)
     return os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
 
 
@@ -52,6 +82,34 @@ def directorio_datos() -> str:
     else:
         base = os.environ.get("XDG_DATA_HOME") or os.path.join(os.path.expanduser("~"), ".local", "share")
     return os.path.join(base, NOMBRE_APP)
+
+
+def directorio_cache() -> str:
+    """Directorio de caches regenerables (no se crea aqui). Nunca dentro del paquete:
+    ``NIVELES_CACHE_DIR`` si existe; si no, ``NIVELES_DATA_DIR/cache``; en la nube un temporal; en Windows
+    ``%LOCALAPPDATA%\\NivelesInstitucionales\\cache`` (no roaming: puede ocupar decenas de MB); en el resto
+    ``$XDG_CACHE_HOME`` o ``~/.cache/NivelesInstitucionales``."""
+    forzado = os.environ.get("NIVELES_CACHE_DIR")
+    if forzado:
+        return forzado
+    if os.environ.get("NIVELES_DATA_DIR"):
+        return os.path.join(os.environ["NIVELES_DATA_DIR"], "cache")
+    if en_nube():
+        return os.path.join(tempfile.gettempdir(), NOMBRE_APP, "cache")
+    if sys.platform == "win32":
+        base = os.environ.get("LOCALAPPDATA") or os.path.join(os.path.expanduser("~"), "AppData", "Local")
+        return os.path.join(base, NOMBRE_APP, "cache")
+    base = os.environ.get("XDG_CACHE_HOME") or os.path.join(os.path.expanduser("~"), ".cache")
+    return os.path.join(base, NOMBRE_APP)
+
+
+def dir_cache_modulo(archivo_modulo: str, *partes: str) -> str:
+    """Directorio de cache de un modulo de ``src``: desde codigo fuente, ``<carpeta del modulo>/_cache/<partes>``
+    (comportamiento historico, lo usan los scripts de validacion); empaquetado, ``directorio_cache()/<partes>``
+    (la carpeta del programa puede ser de solo lectura)."""
+    if congelado():
+        return os.path.join(directorio_cache(), *partes)
+    return os.path.join(os.path.dirname(os.path.abspath(archivo_modulo)), "_cache", *partes)
 
 
 def normalizar_ticker(texto: str | None) -> str | None:

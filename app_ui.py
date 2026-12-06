@@ -65,12 +65,40 @@ from pickle import PicklingError
 from string import Template
 from typing import Any, Iterable
 
-if sys.stdout is None or sys.stderr is None:  # exe congelado sin consola (console=False): print/uvicorn fallarian
-    _nul = open(os.devnull, "w", encoding="utf-8")
-    sys.stdout = sys.stdout or _nul
-    sys.stderr = sys.stderr or _nul
-os.environ.setdefault("MPLBACKEND", "Agg")  # charts.py importa pyplot; el servidor no necesita ventana
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+from src.reporting import userdata  # noqa: E402  (ligero: solo os/sys/csv; decide rutas antes de importar NiceGUI)
+
+LOG_MAX_BYTES = 5 * 1024 * 1024
+
+
+def abrir_log_empaquetado(directorio: str | None = None):
+    """Archivo de log (append, rotado a 5 MB) en ``directorio_cache()/app.log``; devnull si no se puede escribir."""
+    try:
+        d = directorio or userdata.directorio_cache()
+        os.makedirs(d, exist_ok=True)
+        ruta = os.path.join(d, "app.log")
+        if os.path.exists(ruta) and os.path.getsize(ruta) > LOG_MAX_BYTES:
+            os.replace(ruta, ruta + ".1")
+        return open(ruta, "a", encoding="utf-8", errors="replace", buffering=1)
+    except OSError:
+        return open(os.devnull, "w", encoding="utf-8")
+
+
+def preparar_entorno_empaquetado(env: dict | None = None) -> None:
+    """Ejecutable empaquetado (PyInstaller/Nuitka): la carpeta del programa es de solo lectura (Program Files), asi que
+    la persistencia de NiceGUI (``.nicegui`` relativo al directorio de trabajo) va a ``directorio_datos()/nicegui``.
+    Desde codigo fuente no cambia nada (``.nicegui`` en el directorio de trabajo, como siempre)."""
+    env = os.environ if env is None else env
+    if userdata.congelado():
+        env.setdefault("NICEGUI_STORAGE_PATH", os.path.join(userdata.directorio_datos(), "nicegui"))
+
+
+if sys.stdout is None or sys.stderr is None:  # exe sin consola: print/uvicorn fallarian; se registran en app.log
+    _log = abrir_log_empaquetado() if userdata.congelado() else open(os.devnull, "w", encoding="utf-8")
+    sys.stdout = sys.stdout or _log
+    sys.stderr = sys.stderr or _log
+preparar_entorno_empaquetado()
+os.environ.setdefault("MPLBACKEND", "Agg")  # charts.py importa pyplot; el servidor no necesita ventana
 
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
@@ -82,12 +110,14 @@ from src.levels import fair_value as fv  # noqa: E402  (valor justo: calculo pur
 from src.reporting.charts import (ETIQUETA_DIST_RSUP, dist_a_r_sup_pct, marcadores_form4,  # noqa: E402
                                   perfil_histograma, trimestres_acumulacion)
 from src.reporting import userdata  # noqa: E402
+from src.reporting import cache_resultados as cres  # noqa: E402  (persistencia y frescura de resultados)
+from src.reporting import historial as hist  # noqa: E402  (historial por ticker: ficha PNG + resumen JSON)
 
 RAIZ = userdata.raiz_recursos()  # raiz del repo o sys._MEIPASS si esta congelado (PyInstaller)
 RUTA_WATCHLIST = userdata.recurso("watchlist.csv")  # lista de EJEMPLO, solo lectura
 RUTA_METODOLOGIA = userdata.recurso("docs", "METODOLOGIA.md")
 URL_STATIC = "/static-niveles"   # ruta publica de la carpeta static/ (LW offline, sin CDN)
-DIR_STATIC = userdata.recurso("static")   # recursos estaticos empaquetados (build.spec los copia): LW offline, sin CDN
+DIR_STATIC = userdata.recurso("static")   # recursos estaticos empaquetados (build_nuitka.py los copia): LW offline, sin CDN
 if os.path.isdir(DIR_STATIC):
     app.add_static_files(URL_STATIC, DIR_STATIC)
 MAX_CACHE_NUBE = 3  # tickers con resultado completo (df incluido) retenidos en la nube (512 MB)
@@ -2349,6 +2379,152 @@ class CacheLRU(OrderedDict):
             self.popitem(last=False)
 
 
+# --- Resultados persistidos e historial por ticker (src/reporting/historial.py; sin red ni NiceGUI) --------------------
+ANIOS_BACKTEST_UI = 5   # main.analizar_ticker(anios_backtest=5) por defecto: parte de los parametros guardados
+
+
+def parametros_ui(backtest: bool = True, sec: bool = True, valor_justo: bool = True) -> dict:
+    """Parametros con los que ``calcular_ticker`` llama a ``main.analizar_ticker`` (se guardan con el resultado)."""
+    return cres.parametros_analisis(periodo_consulta(), ANIOS_BACKTEST_UI, backtest, sec, valor_justo)
+
+
+def escenarios_para_historial(res: dict, esc_ip: dict | None = None) -> tuple[dict | None, dict | None]:
+    """(escenarios del motor propio, escenarios InvestingPro) con los supuestos POR DEFECTO, para la ficha del historial.
+
+    El propio es puro y en memoria; el IP consulta pares (cache de 24 h) y solo se calcula si el modo por defecto es
+    InvestingPro y ``esc_ip`` no viene ya calculado. Nunca lanza: lo que falle queda en None. Llamar fuera del hilo de
+    eventos."""
+    d = (res or {}).get("entradas_valoracion")
+    if not d:
+        return None, esc_ip
+    px = _num(res.get("precio_actual"))
+    esc_p = None
+    try:
+        ent = fv.EntradasValoracion.desde_dict(d)
+        p = fv.ParametrosValoracion()
+        esc_p = fv.calcular_escenarios(ent, p, None, p.margen_seguridad, px)
+        if esc_ip is None and VJ_METODO_DEFECTO == "ip" and modulo_ip() is not None:
+            esc_ip = calcular_ip(ent, res.get("ticker"), p if ip_admite_params() else None, None, p.margen_seguridad, px)
+    except Exception:  # noqa: BLE001  (la ficha se guarda igual, con n/d)
+        pass
+    return esc_p, esc_ip
+
+
+def guardar_en_historial(res: dict, parametros: dict, esc_ip: dict | None = None, almacen: Any = None) -> dict | None:
+    """Persiste el resultado (pesado + ficha PNG + resumen JSON) y aplica la purga. Fuera del hilo de eventos. None si
+    no se guardo (sin precio, historial desactivado o error de disco: nunca lanza)."""
+    try:
+        alm = almacen or hist.almacen_por_defecto()
+        pol = cres.cargar_politica() if alm.en_disco else None
+        if pol is not None and not pol.historial:
+            return None
+        esc_p, esc_ip = escenarios_para_historial(res, esc_ip)
+        return alm.guardar(res, parametros, esc_p, esc_ip, ficha=alm.en_disco, politica=pol)
+    except Exception:  # noqa: BLE001  (un fallo de disco no rompe el analisis)
+        return None
+
+
+def cargar_resultado_guardado(ticker: str | None, almacen: Any = None) -> tuple[dict | None, dict | None]:
+    """(res con df, resumen) de la entrada mas reciente con archivos pesados; (None, None) si no hay o esta corrupta."""
+    t = validar_ticker(ticker)
+    if t is None:
+        return None, None
+    try:
+        c = (almacen or hist.almacen_por_defecto()).cargar_ultimo(t)
+    except Exception:  # noqa: BLE001
+        return None, None
+    if not c:
+        return None, None
+    res = c["res"]
+    res.setdefault("parametros_calculo", c["resumen"].get("parametros"))
+    return res, c["resumen"]
+
+
+def frescura_resultado(res: dict | None, requeridos: dict | None = None, politica: Any = None,
+                       ahora: Any = None) -> tuple[bool, str]:
+    """(fresco, motivo) de un ``res`` en memoria o cargado (usa ``calculado_en`` y ``parametros_calculo``)."""
+    if not res or not res.get("calculado_en"):
+        return False, "sin fecha de cálculo"
+    meta = {"esquema": cres.ESQUEMA_RESULTADOS, "calculado_en": res["calculado_en"],
+            "version": res.get("version_calculo") or cres.version_codigo(), "parametros": res.get("parametros_calculo")}
+    return cres.evaluar_frescura(meta, requeridos, politica or cres.cargar_politica(), ahora)
+
+
+def texto_calculado(res: dict | None, fresco: bool | None = None, motivo: str | None = None) -> str:
+    """"Calculado el 05/12/2026 14:30 · análisis completo" (+ " · desactualizado: <motivo>")."""
+    if not res or not res.get("calculado_en"):
+        return ""
+    p = res.get("parametros_calculo") or {}
+    tipo = "análisis completo" if cres.tipo_de(p) == "completo" else "cálculo rápido"
+    txt = f"Calculado el {hist.fecha_legible(res['calculado_en'])} · {tipo}"
+    if fresco is False:
+        txt += f" · desactualizado ({motivo})" if motivo else " · desactualizado"
+    return txt
+
+
+def sellar_resultado(res: dict, parametros: dict, ahora: Any = None) -> dict:
+    """Anade a ``res`` la fecha/hora, la version del codigo y los parametros del calculo (en el sitio)."""
+    import datetime as _dtm
+    t = ahora or _dtm.datetime.now().astimezone()
+    res["calculado_en"] = t.isoformat(timespec="seconds")
+    res["version_calculo"] = cres.version_codigo()
+    res["parametros_calculo"] = dict(parametros)
+    return res
+
+
+def _fmt_pct(v: Any) -> str:
+    x = _num(v)
+    return "n/d" if x is None else f"{x:+.1f} %"
+
+
+def tarjeta_historial(r: dict) -> dict:
+    """Datos de una entrada del historial para la lista (sin NiceGUI)."""
+    reg = r.get("regimen") or {}
+    e = reg.get("etapa")
+    zonas = " · ".join(f"N{z['nivel']} ${z['r_inf']:,.2f}-${z['r_sup']:,.2f}" for z in r.get("zonas") or []
+                       if z.get("r_inf") is not None and z.get("r_sup") is not None)
+    return {"id": r["id"], "fecha": hist.fecha_legible(r.get("calculado_en")),
+            "tipo": "completo" if r.get("tipo") == "completo" else "rápido",
+            "precio": _fmt(_num(r.get("precio")), "${:,.2f}"),
+            "vj_ip": _fmt(_num(r.get("vj_ip")), "${:,.2f}"), "up_ip": _fmt_pct(r.get("upside_ip_pct")),
+            "vj_propio": _fmt(_num(r.get("vj_propio")), "${:,.2f}"), "up_propio": _fmt_pct(r.get("upside_propio_pct")),
+            "etapa": "n/d" if e is None else f"Etapa {e} · {ETAPA_CORTA.get(e, '')}", "zonas": zonas or "sin zonas",
+            "tiene_png": bool(r.get("tiene_png")), "tiene_pesado": bool(r.get("tiene_pesado"))}
+
+
+def lineas_comparacion(anterior: dict | None, actual: dict | None) -> list[str]:
+    """Cambio del valor justo y de las zonas entre una entrada del historial y el calculo actual."""
+    c = hist.comparar(anterior, actual)
+    out = []
+    for k, nombre in (("precio", "Precio"), ("vj_ip", "Valor justo IP"), ("vj_propio", "Valor justo propio")):
+        d = c.get(k)
+        if d:
+            out.append(f"{nombre}: ${d['antes']:,.2f} → ${d['ahora']:,.2f} ({_fmt_pct(d['pct'])})")
+    if c["etapa"]["cambio"]:
+        out.append(f"Régimen: etapa {c['etapa']['antes'] or 'n/d'} → {c['etapa']['ahora'] or 'n/d'}")
+    for z in c["zonas"]:
+        if z["antes"] and z["ahora"]:
+            out.append(f"N{z['nivel']}: ${z['antes'][0]:,.2f}-${z['antes'][1]:,.2f} → ${z['ahora'][0]:,.2f}-"
+                       f"${z['ahora'][1]:,.2f} (r_sup {_fmt_pct(z['cambio_r_sup_pct'])})")
+        elif z["ahora"] or z["antes"]:
+            out.append(f"N{z['nivel']}: {'nueva' if z['ahora'] else 'desaparece'}")
+    return out
+
+
+def filas_uso_disco(uso: dict, externas: dict | None = None) -> list[tuple[str, str]]:
+    """(concepto, tamano) para el dialogo «Liberar espacio»."""
+    filas = [("Cálculos guardados (precios + resultados detallados)", hist.mb(uso.get("pesados", 0))),
+             ("Historial: fichas PNG + resúmenes (se conservan siempre)", hist.mb(uso.get("fichas", 0))),
+             ("Caché de datos (SQLite: XBRL, pares, consenso, backtest)", hist.mb(uso.get("cache_sqlite", 0))),
+             ("Benchmark del régimen (CSV)", hist.mb(uso.get("benchmark", 0))),
+             ("Total gestionado por la app", hist.mb(uso.get("total", 0)))]
+    for clave, nombre in (("stock_act", "STOCK Act (datos del Congreso descomprimidos)"),
+                          ("edgartools", "Caché HTTP de edgartools (SEC)")):
+        if externas and clave in externas:
+            filas.append((nombre, hist.mb(externas[clave]["bytes"])))
+    return filas
+
+
 # --- Pestana "Modelo": contenido explicativo como DATOS (testeable sin red ni NiceGUI) ---------------------------
 FECHA_AUDITORIA = "2026-11-26"  # fecha de los datos de docs/METODOLOGIA.md
 # Cifras de la auditoria (docs/METODOLOGIA.md, formato del documento). Un test comprueba que cada una siga en el .md.
@@ -3503,6 +3679,11 @@ class Vista:
         self._grafico_huella: tuple | None = None   # clave de grafico_datos ya enviada al navegador
         self._grafico_pendiente = False             # cambio hecho con Analisis oculta: se envia al volver a la pestana
         self.ultimo_js_grafico: str = ""            # ultima sentencia JS enviada (diagnostico y pruebas)
+        # Resultados persistidos / historial (src/reporting/historial.py)
+        self._hist_intentado: set[str] = set()      # tickers ya buscados en disco en esta pagina
+        self._hist_auto: set[tuple] = set()         # (ticker, calculado_en) ya recalculados automaticamente
+        self._hist_firma: tuple | None = None       # lista de historial pintada (evita repintar si no cambia)
+        self.hist_lista: list[dict] = []
 
     # ---- construccion
     def _ayuda(self, clave: str) -> None:
@@ -3559,6 +3740,25 @@ class Vista:
             with ui.row().classes("w-full items-center no-wrap gap-1"):
                 self.btn = ui.button("Recalcular", icon="refresh", on_click=self.recalcular).classes("grow")
                 self._ayuda("recalcular")
+            self.btn_espacio = ui.button("Liberar espacio", icon="cleaning_services", on_click=self.abrir_espacio) \
+                .props("flat dense data-accion=liberar-espacio").classes("w-full")
+            self.btn_espacio.tooltip("Cuánto ocupan los cálculos guardados, el historial y las cachés; permite purgar.")
+        with ui.dialog() as self.dlg_espacio, ui.card().classes("p-3 gap-2").style("min-width: 420px") \
+                .props("data-dialogo=espacio"):
+            ui.label("Espacio en disco").classes("text-subtitle1")
+            self.esp_tabla = ui.column().classes("w-full gap-0").props("data-espacio=tabla")
+            self.esp_nota = ui.label("").classes("text-caption txt-muted").style("white-space: normal")
+            with ui.row().classes("gap-2"):
+                ui.button("Borrar cálculos guardados", icon="delete", on_click=lambda: self.liberar_espacio("pesados")) \
+                    .props("outline data-espacio=pesados").tooltip("Borra precios y resultados detallados; conserva las "
+                                                                    "fichas PNG y los resúmenes del historial.")
+                ui.button("Vaciar caché de datos", icon="delete_sweep", on_click=lambda: self.liberar_espacio("cache")) \
+                    .props("outline data-espacio=cache").tooltip("SQLite de XBRL, pares, consenso y backtest; se "
+                                                                  "regenera en el próximo cálculo.")
+                ui.button("Borrar historial completo", icon="delete_forever",
+                          on_click=lambda: self.liberar_espacio("todo")) \
+                    .props("outline color=negative data-espacio=todo").tooltip("Incluye fichas PNG y resúmenes.")
+            ui.button("Cerrar", on_click=self.dlg_espacio.close).props("flat")
         self.tabs = ui.tabs().classes("w-full")
         with self.tabs:
             t_an = ui.tab("analisis", label="Análisis")
@@ -3584,6 +3784,13 @@ class Vista:
                 .props("outline color=amber data-accion=watchlist-toggle")
             self.btn_wl.tooltip("Guarda este ticker en tu lista personalizada (pestaña Watchlist); en la nube no persiste.")
             self._actualizar_btn_wl()
+            # Resultado guardado: fecha y hora del calculo mostrado y boton para rehacerlo (historial.py)
+            self.lbl_calculado = ui.label("").classes("text-caption txt-muted").props("data-hist=calculado")
+            self.btn_actualizar = ui.button("Actualizar", icon="update", on_click=self.actualizar) \
+                .props("dense outline size=sm data-accion=actualizar")
+            self.btn_actualizar.tooltip("Rehace el cálculo mostrado (completo o rápido) con datos nuevos. El anterior "
+                                        "queda en el «Historial de análisis».")
+            self.btn_actualizar.visible = False
         with ui.row().classes("w-full gap-3 items-stretch no-wrap overflow-auto"):
             self.tarj = {}
             for clave, titulo in (("precio", "Precio actual"), ("confluencia", "Confluencia"),
@@ -3665,6 +3872,21 @@ class Vista:
         self.tabla.add_slot("body-cell-capital", _slot("'$' + props.value.toFixed(2)"))
         self.tabla.add_slot("body-cell-acciones", _slot("props.value.toFixed(4)"))
         self.tabla.add_slot("body-cell-entrada", _slot("'$' + props.value.toFixed(2)"))
+        # Historial de analisis del ticker (fichas PNG generadas en el servidor + resumen JSON)
+        with ui.card().classes("w-full p-3 gap-2").props("data-seccion=historial"):
+            with ui.row().classes("w-full items-center gap-2"):
+                ui.label("Historial de análisis").classes("text-subtitle2")
+                self.lbl_hist = ui.label("").classes("text-caption txt-muted").props("data-hist=resumen")
+            self.hist_cont = ui.row().classes("w-full gap-3 items-stretch").style("overflow-x: auto; flex-wrap: nowrap") \
+                .props("data-hist=lista")
+            self._ctx_tareas = ui.element("div").style("display: none")   # contexto de UI de tareas en segundo plano
+        with ui.dialog() as self.dlg_hist, ui.card().classes("p-3 gap-2").style("max-width: 960px; width: 96vw") \
+                .props("data-hist=dialogo"):
+            self.dlg_hist_titulo = ui.label("").classes("text-subtitle1")
+            self.dlg_hist_img = ui.image("").style("width: 100%; max-width: 900px").props("data-hist=imagen")
+            self.dlg_hist_cifras = ui.column().classes("gap-0").props("data-hist=cifras")
+            self.dlg_hist_comp = ui.column().classes("gap-0").props("data-hist=comparacion")
+            ui.button("Cerrar", on_click=self.dlg_hist.close).props("flat")
 
     def _panel_valor_justo(self) -> None:
         ui = self.ui
@@ -4228,8 +4450,14 @@ class Vista:
                       multi_line=True, timeout=8000)
             self._vj_actualizar()
             return
-        nuevo = fusionar_valor_justo_rapido(CACHE.get(t), res)
+        previo = CACHE.get(t)
+        nuevo = fusionar_valor_justo_rapido(previo, res)
+        es_nuevo = not previo or previo.get("precio_actual") is None   # resultado rapido entero (no fusionado)
+        if es_nuevo:
+            sellar_resultado(nuevo, parametros_ui(False, False))
         CACHE[t] = nuevo
+        if es_nuevo:
+            self._programar_guardado(t, nuevo["parametros_calculo"])
         ok = bool(nuevo.get("entradas_valoracion"))
         del res, nuevo
         if not ok:
@@ -4954,6 +5182,7 @@ class Vista:
             return
         self.ticker, self.nivel_sel = t, None
         self._ocupar(True)
+        params = parametros_ui(bool(self.sw_bt.value), bool(self.sw_sec.value))
         try:
             res = await calcular_ticker(t, cap, self.sw_bt.value, self.sw_sec.value)
         except Exception as e:  # noqa: BLE001
@@ -4966,9 +5195,10 @@ class Vista:
             ui.notify(f"{t}: sin datos de mercado (ticker invalido o sin red). {msg}", type="negative",
                       multi_line=True, timeout=8000)
             return
-        CACHE[t] = res
+        CACHE[t] = sellar_resultado(res, params)
         n_err, n_av = len(res.get("errores") or []), len(res.get("avisos") or [])
         del res  # la cache ya guarda el resultado; no retener una referencia mas (memoria en la nube)
+        self._programar_guardado(t, params)   # disco (local) o memoria (nube), en un hilo: no bloquea
         if n_err:
             ui.notify(f"{t}: {n_err} etapa(s) con fallo (ver Avisos).", type="warning")
         elif n_av:
@@ -5004,20 +5234,28 @@ class Vista:
         self.prog.visible = True
         self.prog.value = 0
         resultados: list[dict] = []
+        n_reutilizados = 0
         try:
             for i, t in enumerate(tickers, 1):
                 if self.detener:
                     break
                 self.lbl_scan.text = f"Analizando {t} ({i}/{len(tickers)})..."
-                try:
-                    r = await calcular_ticker(t, cap, self.sw_bt_wl.value, True, self.sw_vj_wl.value)
-                except Exception as e:  # noqa: BLE001  (un fallo individual no aborta el escaneo)
-                    r = {"ticker": t, "precio_actual": None, "zonas": [], "errores": [f"{type(e).__name__}: {e}"]}
-                if r.get("precio_actual") is not None:
+                params_scan = parametros_ui(bool(self.sw_bt_wl.value), True, bool(self.sw_vj_wl.value))
+                r = self._resultado_reutilizable(t, params_scan)   # no calcular dos veces: guardado y vigente
+                reutilizado = r is not None
+                if reutilizado:
+                    n_reutilizados += 1
+                else:
+                    try:
+                        r = await calcular_ticker(t, cap, self.sw_bt_wl.value, True, self.sw_vj_wl.value)
+                    except Exception as e:  # noqa: BLE001  (un fallo individual no aborta el escaneo)
+                        r = {"ticker": t, "precio_actual": None, "zonas": [], "errores": [f"{type(e).__name__}: {e}"]}
+                if r.get("precio_actual") is not None and not reutilizado:
                     previo = CACHE.get(t) or {}
                     if previo.get("entradas_valoracion") and not r.get("entradas_valoracion"):
                         r["entradas_valoracion"] = previo["entradas_valoracion"]  # el escaneo (sin valor justo) no las borra
-                    CACHE[t] = r  # LRU en la nube: solo los ultimos 3 conservan el df completo
+                    CACHE[t] = sellar_resultado(r, params_scan)  # LRU en la nube: solo los ultimos 3 conservan el df
+                    self._programar_guardado(t, params_scan)
                 liviano = resumen_liviano(r)  # el ranking solo necesita el resumen, no df/form4/r13f
                 if self.sw_vj_wl.value:
                     liviano["valor_justo"] = resumen_valor_justo(r)  # mismas entradas que la pestana Valor Justo
@@ -5036,6 +5274,8 @@ class Vista:
         self.tabla_wl.update()
         self.lbl_scan.text = (f"{len(filas)} activos ranqueados" + (f" | sin datos: {', '.join(fallidos)}" if fallidos else "")
                               + (f" | nube: máximo {MAX_TICKERS_ESCANEO_NUBE} por escaneo, {omitidos} omitido(s)" if omitidos else "")
+                              + (f" | {n_reutilizados} reutilizado(s) sin recalcular (cálculo guardado vigente)"
+                                 if n_reutilizados else "")
                               + (" | cobertura distinta entre activos: sus scores no son comparables"
                                  if coberturas_distintas(filas) else ""))
         if fallidos:
@@ -5047,7 +5287,13 @@ class Vista:
             return
         self._actualizar_btn_wl()
         res = CACHE.get(self.ticker or "")
+        if res is None and not solo_figura:
+            res = self._cargar_guardado(self.ticker)   # abrir un ticker ya calculado: desde disco, al instante
         capital = self._capital() or 1000.0
+        if not solo_figura:
+            estado = self._pintar_calculado(res)
+            self._pintar_historial()
+            self._quizas_auto_recalcular(res, estado)
         if res is None:
             self._zonas_vista = []
             self._pintar_grafico(None, [], None, None)
@@ -5168,6 +5414,200 @@ class Vista:
         self.conf_lectura.text = "Lectura: " + pil["lectura"]
         self.pilares = pil
 
+    # ---- resultados persistidos e historial (src/reporting/historial.py)
+    def _resultado_reutilizable(self, t: str, params: dict) -> dict | None:
+        """Resultado en memoria o en disco del ticker si sigue vigente para ``params`` (regla de ``Politica``); si no, None."""
+        res = CACHE.get(t) or self._cargar_guardado(t)
+        if res is None or res.get("precio_actual") is None:
+            return None
+        return res if frescura_resultado(res, params)[0] else None
+
+    def _cargar_guardado(self, t: str | None) -> dict | None:
+        """Si el ticker no esta en memoria, carga al instante su ultimo resultado guardado en disco (local/instalada)."""
+        t = validar_ticker(t)
+        if t is None or t in CACHE or t in self._hist_intentado:
+            return CACHE.get(t or "")
+        self._hist_intentado.add(t)
+        res, _resumen = cargar_resultado_guardado(t)
+        if res is not None:
+            CACHE[t] = res
+        return res
+
+    def _pintar_calculado(self, res: dict | None) -> tuple[bool, str] | None:
+        """Rotulo "Calculado el ..." + boton Actualizar; devuelve (fresco, motivo) o None si no hay calculo fechado."""
+        if not hasattr(self, "lbl_calculado"):
+            return None
+        if not res or not res.get("calculado_en"):
+            self.lbl_calculado.text = ""
+            self.btn_actualizar.visible = bool(res)
+            return None
+        fresco, motivo = frescura_resultado(res)
+        self.lbl_calculado.text = texto_calculado(res, fresco, motivo)
+        self.lbl_calculado.classes(replace="text-caption " + ("txt-muted" if fresco else "txt-aviso"))
+        self.btn_actualizar.visible = True
+        self.btn_actualizar.set_enabled(not self.ocupado)
+        return fresco, motivo
+
+    def _quizas_auto_recalcular(self, res: dict | None, estado: tuple[bool, str] | None) -> None:
+        """Recalcula solo si el resultado mostrado esta desactualizado (regla configurable en ``Politica``), una vez por
+        calculo y ticker en esta pagina; nunca mientras otro calculo esta en curso ni sin bucle de eventos."""
+        if not res or estado is None or estado[0] or self.ocupado:
+            return
+        clave = (self.ticker, res.get("calculado_en"))
+        if clave in self._hist_auto or not cres.cargar_politica().auto_recalcular:
+            return
+        self._hist_auto.add(clave)
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            return
+        from nicegui import background_tasks
+        background_tasks.create(self._auto_recalcular(), name="auto-recalcular")
+
+    async def _auto_recalcular(self) -> None:
+        try:
+            with self._ctx_tareas:            # una tarea en segundo plano no hereda el contexto de UI del cliente
+                await self.actualizar(automatico=True)
+        except (RuntimeError, KeyError):      # cliente cerrado
+            pass
+
+    async def actualizar(self, automatico: bool = False) -> None:
+        """Boton «Actualizar»: rehace el calculo del tipo mostrado (completo -> Recalcular; rapido -> valor justo)."""
+        res = CACHE.get(self.ticker or "") or {}
+        p = res.get("parametros_calculo") or {}
+        if automatico:
+            self.ui.notify(f"{self.ticker}: el cálculo guardado está desactualizado; recalculando…", type="info")
+        t = self.ticker
+        if res and p and cres.tipo_de(p) == "rapido" and not p.get("backtest") and not p.get("sec"):
+            CACHE.pop(t, None)        # el rapido nuevo no debe fusionarse con el guardado (precios nuevos)
+            try:
+                await self.calcular_valor_justo()
+            finally:
+                if t and CACHE.get(t) is None:
+                    CACHE[t] = res    # fallo: se conserva el anterior
+        else:
+            await self.recalcular()
+
+    async def _guardar_historial(self, t: str, res: dict, parametros: dict) -> None:
+        """Guarda en un hilo (ficha PNG + JSON + pesados) y repinta el historial si el ticker sigue a la vista."""
+        esc_ip = None
+        if self._vj_ip_ultimo and self._vj_ip_ultimo[0][0] == t and self.vj_metodo_efectivo == "ip" \
+                and self.vj_ip_activos is None:
+            esc_ip = self._vj_ip_ultimo[1]        # el IP ya calculado en la pestana (supuestos por defecto)
+        r = await asyncio.to_thread(guardar_en_historial, res, parametros, esc_ip)
+        if r is not None and t == self.ticker:
+            try:
+                self._pintar_historial(forzar=True)
+            except (RuntimeError, KeyError):   # cliente cerrado
+                pass
+
+    def _programar_guardado(self, t: str, parametros: dict) -> None:
+        res = CACHE.get(t)
+        if res is None:
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:                   # sin bucle (pruebas): en linea
+            guardar_en_historial(res, parametros)
+            self._pintar_historial(forzar=True)
+            return
+        from nicegui import background_tasks
+        background_tasks.create(self._guardar_historial(t, res, parametros), name="guardar-historial")
+
+    def _pintar_historial(self, forzar: bool = False) -> None:
+        if not hasattr(self, "hist_cont"):
+            return
+        alm = hist.almacen_por_defecto()
+        lista = alm.listar(self.ticker) if self.ticker else []
+        firma = (self.ticker, tuple((r["id"], r.get("tiene_pesado")) for r in lista))
+        if firma == self._hist_firma and not forzar:
+            return
+        self._hist_firma = firma
+        self.hist_lista = lista
+        self.hist_cont.clear()
+        if not lista:
+            self.lbl_hist.text = ("Aún no hay cálculos guardados de este ticker." if self.ticker else "")
+            if not alm.en_disco:
+                self.lbl_hist.text += " En la nube el historial es mínimo y solo en memoria."
+            return
+        self.lbl_hist.text = (f"{len(lista)} cálculo{'s' if len(lista) != 1 else ''} guardado"
+                              f"{'s' if len(lista) != 1 else ''} · clic en una ficha para verla en grande")
+        with self.hist_cont:
+            for r in lista:
+                d = tarjeta_historial(r)
+                with self.ui.card().classes("p-2 gap-1 cursor-pointer").style("min-width: 230px; max-width: 260px") \
+                        .props(f"data-hist-id={d['id']}").on("click", lambda _e, i=d["id"]: self.abrir_historial(i)):
+                    mini = alm.leer_png(self.ticker, d["id"], mini=True) if d["tiene_png"] else None
+                    if mini:
+                        self.ui.image(cres.png_data_url(mini)).style("width: 100%; border-radius: 4px") \
+                            .props("data-hist=miniatura")
+                    self.ui.label(f"{d['fecha']} · {d['tipo']}").classes("text-body2").style("font-weight:600")
+                    self.ui.label(f"Precio {d['precio']} · {d['etapa']}").classes("text-caption")
+                    self.ui.label(f"VJ IP {d['vj_ip']} ({d['up_ip']}) · propio {d['vj_propio']} ({d['up_propio']})") \
+                        .classes("text-caption")
+                    self.ui.label(d["zonas"]).classes("text-caption txt-muted").style("white-space: normal")
+
+    def abrir_historial(self, id_: str) -> None:
+        """Ficha grande + cifras clave + comparacion con el calculo mas reciente del ticker."""
+        alm = hist.almacen_por_defecto()
+        lista = getattr(self, "hist_lista", None) or alm.listar(self.ticker or "")
+        r = next((x for x in lista if x["id"] == id_), None)
+        if r is None:
+            return
+        d = tarjeta_historial(r)
+        self.dlg_hist_titulo.text = f"{self.ticker} · {d['fecha']} · {d['tipo']}"
+        png = alm.leer_png(self.ticker, id_)
+        self.dlg_hist_img.set_source(cres.png_data_url(png) or "")
+        self.dlg_hist_img.visible = bool(png)
+        self.dlg_hist_cifras.clear()
+        with self.dlg_hist_cifras:
+            for txt in (f"Precio {d['precio']} · {d['etapa']}",
+                        f"Valor justo InvestingPro {d['vj_ip']} ({d['up_ip']}) · motor propio {d['vj_propio']} "
+                        f"({d['up_propio']})", d["zonas"],
+                        f"Versión {r.get('version', 'n/d')} · parámetros {json.dumps(r.get('parametros') or {})}"):
+                self.ui.label(txt).classes("text-caption").style("white-space: normal")
+        self.dlg_hist_comp.clear()
+        actual = lista[0] if lista else None
+        if actual is not None and actual["id"] != id_:
+            with self.dlg_hist_comp:
+                self.ui.label(f"Cambio hasta el cálculo más reciente ({hist.fecha_legible(actual.get('calculado_en'))}):") \
+                    .classes("text-caption").style("font-weight:600")
+                for linea in lineas_comparacion(r, actual):
+                    self.ui.label(linea).classes("text-caption")
+        self.dlg_hist.open()
+
+    def abrir_espacio(self) -> None:
+        alm = hist.almacen_por_defecto()
+        uso = alm.uso()
+        externas = hist.caches_externas() if alm.en_disco else None
+        self.esp_tabla.clear()
+        with self.esp_tabla:
+            for concepto, tam in filas_uso_disco(uso, externas):
+                with self.ui.row().classes("w-full justify-between no-wrap gap-4"):
+                    self.ui.label(concepto).classes("text-caption")
+                    self.ui.label(tam).classes("text-caption").style("font-weight:600")
+        pol = cres.cargar_politica() if alm.en_disco else None
+        self.esp_nota.text = ("En la nube no se guarda nada en disco." if pol is None else
+                              f"Política: cálculos detallados durante {pol.dias_pesados} días y los últimos "
+                              f"{pol.max_pesados_por_ticker} por ticker; límite {pol.limite_mb:g} MB (se purga lo más "
+                              f"antiguo). Las fichas PNG y los resúmenes se conservan siempre. Configurable en "
+                              f"{os.path.join(userdata.directorio_datos(), cres.ARCHIVO_CONFIG)}. Ubicación: {uso['ruta']}")
+        self.dlg_espacio.open()
+
+    def liberar_espacio(self, que: str) -> int:
+        alm = hist.almacen_por_defecto()
+        if que == "cache":
+            n = alm.purgar(pesados=False, cache=True)
+        elif que == "todo":
+            n = alm.purgar(pesados=True, fichas=True)
+        else:
+            n = alm.purgar(pesados=True)
+        self._hist_intentado.clear()
+        self.ui.notify(f"Liberados {hist.mb(n)}.", type="positive")
+        self._pintar_historial(forzar=True)
+        self.abrir_espacio()
+        return n
+
     def _tarjetas(self, res: dict | None, zonas: list[dict]) -> None:
         self._pintar_regimen(res)
         self.avisos.clear()
@@ -5245,7 +5685,73 @@ def ejecutar() -> None:
     ui.run(pagina, **config_ejecucion())
 
 
+def autotest_empaquetado(ruta_salida: str, dir_tmp: str | None = None) -> bool:
+    """Autodiagnostico del ejecutable (``NIVELES_AUTOTEST=<ruta.json>``): importa las dependencias que se cargan de
+    forma perezosa, dibuja y guarda un PNG con matplotlib (backend Agg), comprueba recursos y rutas de escritura y
+    escribe un JSON ``{"ok", "modo", "version", "checks": {nombre: "ok" | error}}``. No abre ventana ni servidor."""
+    import importlib
+    import tempfile
+    import traceback
+    checks: dict[str, str] = {}
+
+    def chequear(nombre: str, fn) -> None:
+        try:
+            r = fn()
+            checks[nombre] = "ok" if r is None else f"ok: {r}"
+        except Exception:  # noqa: BLE001
+            checks[nombre] = "ERROR: " + traceback.format_exc(limit=3)[-600:]
+
+    def _matplotlib():
+        import matplotlib
+        matplotlib.use("Agg")
+        import matplotlib.pyplot as plt
+        d = dir_tmp or tempfile.mkdtemp(prefix="niveles_autotest_")
+        fig, ax = plt.subplots(figsize=(3, 2))
+        ax.plot([1, 2, 3], [1, 4, 9])
+        ax.set_title("autotest")
+        ruta = os.path.join(d, "autotest.png")
+        fig.savefig(ruta, dpi=50)
+        plt.close(fig)
+        assert os.path.getsize(ruta) > 100
+        return f"{matplotlib.get_backend()} {os.path.getsize(ruta)} B"
+
+    def _scipy():
+        from scipy import stats
+        return f"{stats.norm.cdf(0.0):.2f}"
+
+    def _recursos():
+        faltan = [p for p in (RUTA_WATCHLIST, RUTA_METODOLOGIA, RUTA_RESULTADOS_REGIMEN,
+                              os.path.join(DIR_STATIC, "charts", "grafico_analisis.js"),
+                              userdata.recurso("src", "validation", "pesos_calibrados.json")) if not os.path.isfile(p)]
+        assert not faltan, faltan
+
+    def _certificados():
+        import certifi
+        assert os.path.isfile(certifi.where()), certifi.where()
+
+    for mod in ("main", "src.data.sec_edgar", "src.data.market_data", "src.data.stock_act", "src.levels.volume_liquidity",
+                "src.levels.valuation_floors", "src.levels.fair_value_ip", "src.levels.regimen",
+                "src.validation.backtest_ranges", "src.validation.scoring", "src.reporting.charts",
+                "src.reporting.exporter", "smartmoneyconcepts", "edgar", "yfinance", "curl_cffi", "nicegui.run"):
+        chequear("import " + mod, lambda m=mod: importlib.import_module(m) and None)
+    chequear("webview", lambda: importlib.import_module("webview") and None)
+    chequear("matplotlib Agg savefig", _matplotlib)
+    chequear("scipy.stats", _scipy)
+    chequear("recursos", _recursos)
+    chequear("certificados", _certificados)
+    from src.__version__ import __version__
+    rutas = {"datos": userdata.directorio_datos(), "cache": userdata.directorio_cache(),
+             "raiz_recursos": userdata.raiz_recursos(), "nicegui_storage": os.environ.get("NICEGUI_STORAGE_PATH")}
+    ok = all(v.startswith("ok") for v in checks.values())
+    with open(ruta_salida, "w", encoding="utf-8") as f:
+        json.dump({"ok": ok, "modo": userdata.modo_empaquetado(), "version": __version__, "rutas": rutas,
+                   "checks": checks}, f, ensure_ascii=False, indent=1)
+    return ok
+
+
 if __name__ in {"__main__", "__mp_main__"}:
     import multiprocessing
-    multiprocessing.freeze_support()  # NiceGUI nativo usa multiprocessing; imprescindible en el .exe de PyInstaller
+    multiprocessing.freeze_support()  # NiceGUI nativo y run.cpu_bound usan multiprocessing (spawn): imprescindible empaquetado
+    if os.environ.get("NIVELES_AUTOTEST") and __name__ == "__main__":
+        sys.exit(0 if autotest_empaquetado(os.environ["NIVELES_AUTOTEST"]) else 1)
     ejecutar()

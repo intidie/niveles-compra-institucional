@@ -37,8 +37,18 @@ def es_colab() -> bool:
 
 
 def directorio_salida(directorio: str | None = None) -> str:
-    """Directorio de salida (creado). Colab: /content/resultados; local: ./resultados."""
-    base = directorio or ("/content/resultados" if es_colab() else "resultados")
+    """Directorio de salida (creado). Colab: /content/resultados; local: ./resultados; ejecutable empaquetado:
+    ``userdata.directorio_datos()/resultados`` (el directorio de trabajo puede ser la carpeta de instalacion, de solo
+    lectura)."""
+    from src.reporting import userdata
+    if directorio:
+        base = directorio
+    elif es_colab():
+        base = "/content/resultados"
+    elif userdata.congelado():
+        base = os.path.join(userdata.directorio_datos(), "resultados")
+    else:
+        base = "resultados"
     os.makedirs(base, exist_ok=True)
     return base
 

@@ -373,9 +373,9 @@ def test_scripts_apuntan_a_archivos_locales_servidos_por_nicegui():
     assert not any(u.startswith("http") for u in ui_mod.SCRIPTS_GRAFICO)                    # sin CDN
 
 
-def test_build_spec_es_valido_y_empaqueta_static():
-    src = _leer("build.spec")
-    compile(src, "build.spec", "exec")
+def test_build_nuitka_es_valido_y_empaqueta_static():
+    src = _leer("build_nuitka.py")
+    compile(src, "build_nuitka.py", "exec")
     assert '"static"' in src and os.path.isdir(os.path.join(RAIZ, "static", "vendor")) and \
         os.path.isdir(os.path.join(RAIZ, "static", "charts"))
     assert os.path.normpath(ui_mod.DIR_STATIC) == os.path.normpath(os.path.join(RAIZ, "static"))

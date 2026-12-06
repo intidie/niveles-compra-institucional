@@ -576,7 +576,7 @@ def test_info_de_mercado_se_cachea_solo_en_local(monkeypatch, df_sintetico):
 
 # ============================================================================== sin Plotly, offline y empaquetado
 def test_plotly_ya_no_existe_en_la_app_ni_en_el_empaquetado():
-    for nombre in ("app_ui.py", "main.py", "requirements.txt", "build.spec", "requirements-build.txt"):
+    for nombre in ("app_ui.py", "main.py", "requirements.txt", "requirements-build.txt"):
         f = RAIZ / nombre
         if f.exists():
             assert "plotly" not in f.read_text(encoding="utf-8").lower(), nombre
@@ -588,7 +588,7 @@ def test_echarts_viene_dentro_de_nicegui_y_el_exe_lo_empaqueta():
     import nicegui
     dist = Path(nicegui.__file__).parent / "elements" / "echart" / "dist"
     assert dist.is_dir() and any(dist.glob("*.js"))                           # sin CDN: el motor de ECharts va con el paquete
-    assert 'collect_all' in (RAIZ / "build.spec").read_text(encoding="utf-8") and '"nicegui"' in (RAIZ / "build.spec").read_text(encoding="utf-8")
+    assert '"nicegui"' in (RAIZ / "build_nuitka.py").read_text(encoding="utf-8")  # datos de nicegui (ECharts) en el exe
     src = Path(ui_mod.__file__).read_text(encoding="utf-8")
     assert not re.search(r"https?://[^\s\"')]*(cdn|jsdelivr|unpkg|cloudflare)", src.lower())
 
