@@ -184,6 +184,32 @@ def volume_profile(df: pd.DataFrame, anios: int = VP_ANIOS, atr: float | None = 
             "suavizar_poc_va": bool(suavizar_poc_va), "reparto": reparto}
 
 
+# Densidad fina del perfil para ponderar anclas en el nucleo de una zona (backtest_ranges, NUCLEO_PONDERACION="volumen").
+# Resolucion, no niveles: bin = 0.05 ATR semanal (4x mas fino que el perfil de anclas para distinguir anclas a < 0.2 ATR)
+# y suavizado gaussiano de 2 bins (= 0.1 ATR); reparto "solape" (volumen uniforme en [Low, High] de cada vela).
+DENSIDAD_BIN_ATR_FRAC = 0.05
+DENSIDAD_SUAVIZADO_BINS = 2.0
+
+
+def densidad_volumen(df: pd.DataFrame, atr: float, anios: int = VP_ANIOS) -> tuple[float, float, np.ndarray]:
+    """(lo_g, paso, densidad) del perfil de volumen fino de ``anios`` anios (Steidlmayer/Dalton: el volumen negociado
+    en cada precio mide la aceptacion del mercado en ese precio). Solo usa ``df`` (sin look-ahead)."""
+    d = _normalizar(df)
+    d = d[d.index >= d.index[-1] - pd.DateOffset(years=anios)]
+    paso = DENSIDAD_BIN_ATR_FRAC * atr
+    lo_g, hi_g = float(d["Low"].min()), float(d["High"].max())
+    n = max(int(np.ceil((hi_g - lo_g) / paso)), 10)
+    h = histograma_volumen(d["Low"].values, d["High"].values, d["Volume"].values, lo_g, paso, n, "solape")
+    return lo_g, float(paso), gaussian_filter1d(h.astype(float), DENSIDAD_SUAVIZADO_BINS)
+
+
+def peso_volumen(densidad: tuple[float, float, np.ndarray], precio: float) -> float:
+    """Densidad de volumen en ``precio`` (0 fuera del rango del perfil, p. ej. una banda log-reg bajo el minimo de 5a)."""
+    lo_g, paso, h = densidad
+    k = int((precio - lo_g) // paso)
+    return float(h[k]) if 0 <= k < len(h) else 0.0
+
+
 # --- 2. Anchored VWAP ---------------------------------------------------------------------------
 def anchored_vwap(df: pd.DataFrame, fecha_ancla) -> float:
     """AVWAP = sum(precio_tipico * volumen) / sum(volumen) desde ``fecha_ancla`` hasta hoy (Shannon)."""

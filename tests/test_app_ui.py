@@ -292,7 +292,8 @@ def test_barras_del_perfil_visibles_sobre_el_panel():
 # Ayuda contextual del panel lateral y construccion completa de la Vista (sin servidor ni red)
 # =====================================================================================================
 def test_ayudas_cubren_los_controles_del_panel():
-    claves = {"ticker", "capital", "backtest", "sec", "recalcular", "valor_justo", "valor_justo_hist", "regimen"} | set(ui_mod.TOGGLES)
+    claves = {"ticker", "capital", "backtest", "sec", "recalcular", "valor_justo", "valor_justo_hist", "regimen",
+              "superados"} | set(ui_mod.TOGGLES)
     assert claves == set(ui_mod.AYUDAS)
     for k, texto in ui_mod.AYUDAS.items():
         assert 20 <= len(texto) <= 260, k

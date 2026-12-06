@@ -205,6 +205,9 @@ html,body,body.body--dark,.q-layout,.q-page-container,.q-page{background:$BG_PAG
 .q-table tbody td{color:$TXT}
 .q-table tbody tr:hover td{background:$HOVER_FILA}
 .q-table tbody tr.selected td{background:$SEL_FILA}
+.q-table tbody tr.fila-superada td{color:$MUTED;font-style:italic}
+.chip-superado{display:inline-block;margin-left:6px;padding:0 6px;border-radius:8px;font-size:11px;font-style:normal;
+  color:$MUTED;border:1px dashed $MUTED}
 .q-table__bottom,.q-table__control,.q-table__bottom .q-field__native,.q-table__bottom--nodata{color:$MUTED}
 .q-linear-progress__track{opacity:.35}
 .modelo-sec{background:$BG_TARJETA;border:1px solid $BORDE;border-radius:6px}
@@ -313,6 +316,9 @@ AYUDAS: dict[str, str] = {
     "regimen": "Dibuja en el gráfico la media de 30 semanas y un fondo tenue por etapa de Weinstein (1 base, 2 avance, "
                "3 techo, 4 declive). Es contexto descriptivo: la validación fuera de muestra no mostró que filtrar por etapa "
                "mejore las entradas.",
+    "superados": "Muestra en gris y discontinuas las zonas que el precio ya atravesó a la baja (hoy en o sobre el "
+                 "precio), con la fecha del cruce, también de cálculos guardados. Solo informativas: sin capital, "
+                 "ranking, scores ni backtest.",
     "recalcular": "Descarga y calcula todo de nuevo para el ticker. Solo hace falta con un ticker nuevo o al cambiar "
                   "Backtest/SEC; capital y familias se actualizan solos.",
 }
@@ -360,7 +366,7 @@ def filtrar_zonas(zonas: list[dict], activas: set[str], anclas_val: list[dict] |
     """Zonas visibles segun las familias activas (copias; no muta la entrada).
 
     Cada zona conserva solo las familias/tipos activos y se descarta si no queda ninguna. Los limites
-    [r_inf, r_sup] no cambian (provienen del cluster completo). Se reordena como main.py (mas familias,
+    [r_inf, r_sup] (nucleo operativo) no cambian; la valoracion se cuenta sobre [r_inf_amplio, r_sup_amplio]. Se reordena como main.py (mas familias,
     mas anclas, mas cercana), se renumera N1..Nk y, si se pasa ``capital``, se reasigna con
     ``main.asignar_capital`` para que acciones/capital reflejen solo lo mostrado.
     """
@@ -371,7 +377,9 @@ def filtrar_zonas(zonas: list[dict], activas: set[str], anclas_val: list[dict] |
         fams = [f for f in z.get("familias", []) if f in activas]
         tipos = [t for t in z.get("tipos", []) if TIPO_A_FAMILIA.get(t, t) in activas]
         n_filtradas = len(fams) != len(z.get("familias", []))
-        val_en_zona = [a["tipo"] for a in (anclas_val or []) if z["r_inf"] * lo_t <= a["precio"] <= z["r_sup"] * hi_t]
+        # Igual que main.py: la valoracion se cuenta sobre el cluster amplio (no sobre el nucleo operativo).
+        z_lo, z_hi = z.get("r_inf_amplio", z["r_inf"]), z.get("r_sup_amplio", z["r_sup"])
+        val_en_zona = [a["tipo"] for a in (anclas_val or []) if z_lo * lo_t <= a["precio"] <= z_hi * hi_t]
         if val_en_zona:
             fams.append("valoracion")
             tipos += sorted(val_en_zona)
@@ -726,7 +734,7 @@ def tema_grafico() -> dict[str, Any]:
             "muted": p["MUTED"], "blanco": p["BLANCO"], "vela_alza": p["VELA_ALZA"], "vela_baja": p["VELA_BAJA"],
             "color_13f": p["COLOR_13F"], "color_form4": p["COLOR_FORM4"], "color_valoracion": p["COLOR_VALORACION"],
             "color_precio": p["COLOR_PRECIO"], "color_hvn": p["COLOR_HVN"], "color_barra_vp": p["COLOR_BARRA_VP"],
-            "color_fair_value": p["COLOR_FAIR_VALUE"], "acento_txt": p["ACENTO_TXT"], "color_sma30": p["COLOR_SMA30"], "color_fv_hist": p["COLOR_FV_HIST"],
+            "color_fair_value": p["COLOR_FAIR_VALUE"], "acento_txt": p["ACENTO_TXT"], "color_superado": p["MUTED"], "color_sma30": p["COLOR_SMA30"], "color_fv_hist": p["COLOR_FV_HIST"],
             "etapas": {str(k): p[f"ETAPA_{k}_BG"] for k in (1, 2, 3, 4)},
             "niveles": {str(k): v for k, v in COLORES_NIVEL.items()}}
 
@@ -889,6 +897,67 @@ def bandas_zonas(zonas: list[dict] | None, precio: float, nivel_seleccionado: in
     return out
 
 
+ID_FILA_SUPERADA = 100   # filas de la tabla: zonas activas id = nivel (1..4); superadas id = 100 + nivel (101..)
+MOSTRAR_SUPERADOS_POR_DEFECTO = True
+
+
+def zonas_superadas_vista(res: dict | None, resumenes: list[dict] | None = None) -> list[dict]:
+    """Niveles superados a mostrar (INFORMATIVOS: nunca entran en ranking, scores, capital ni backtest): los de
+    ``res["zonas_superadas"]`` (mismo metodo de anclas, calculado en main.py) mas los de calculos guardados del ticker
+    (``resumenes`` = ``historial.Almacen.listar``) que el precio cerro por debajo despues de esa fecha. Numerados S1..Sk
+    de la mas cercana al precio hacia arriba."""
+    from src.levels import niveles_superados as ns
+    res = res or {}
+    propios = [dict(z) for z in res.get("zonas_superadas") or [] if _num(z.get("r_inf")) is not None
+               and _num(z.get("r_sup")) is not None]
+    try:
+        hist_z = ns.superadas_desde_historial(resumenes, res.get("df"), res.get("precio_actual"),
+                                              excluir=list(res.get("zonas") or []) + propios,
+                                              calculo_actual=res.get("calculo_id"))
+    except Exception:  # noqa: BLE001  (un resumen raro del historial nunca rompe la vista)
+        hist_z = []
+    return ns.numerar(propios + hist_z)
+
+
+def etiqueta_superada(z: dict, precio: float) -> str:
+    """``S1 superado 2026-11-19: $lo-$hi | dist. a r_sup +x.x% | fuente`` (maximo 82 caracteres)."""
+    lo, hi = float(z["r_inf"]), float(z["r_sup"])
+    dist = dist_a_r_sup_pct(hi, precio)
+    f = z.get("fecha_cruce")
+    txt = (f"S{int(z.get('nivel', 1))} superado{' ' + str(f) if f else ''}: ${lo:.2f}-${hi:.2f} | "
+           f"{ETIQUETA_DIST_RSUP} {'n/d' if dist is None else f'{dist:+.1f}%'} | {z.get('fuente', '')}")
+    return txt if len(txt) <= MAX_ETIQUETA_ZONA else txt[:MAX_ETIQUETA_ZONA - 3] + "..."
+
+
+def bandas_superadas(superadas: list[dict] | None, precio: float, id_seleccionado: int | None = None) -> list[dict]:
+    """Niveles superados -> bandas ``{nivel, lo, hi, sel, etiqueta, superada}`` (se dibujan discontinuas y en gris)."""
+    out = []
+    for z in superadas or []:
+        lo, hi = _num(z.get("r_inf")), _num(z.get("r_sup"))
+        if lo is None or hi is None or hi < lo:
+            continue
+        nivel = int(z.get("nivel", 1))
+        out.append({"nivel": nivel, "lo": round(lo, 4), "hi": round(hi, 4), "superada": True,
+                    "sel": id_seleccionado == ID_FILA_SUPERADA + nivel, "etiqueta": etiqueta_superada(z, precio)})
+    return out
+
+
+def filas_superadas(superadas: list[dict] | None, precio_actual: float | None = None) -> list[dict]:
+    """Filas informativas de la tabla para los niveles superados: sin metricas de backtest ni capital (n/d)."""
+    filas = []
+    for z in superadas or []:
+        n = int(z.get("nivel", len(filas) + 1))
+        origen = "calculo del " + str(z.get("calculado_en")) if z.get("origen") == "historial" else ""
+        filas.append({
+            "id": ID_FILA_SUPERADA + n, "nivel": f"S{n}", "superado": True, "fecha_cruce": z.get("fecha_cruce") or "",
+            "r_inf": float(z["r_inf"]), "r_sup": float(z["r_sup"]),
+            "p_centro": float(z.get("p_centro", (z["r_inf"] + z["r_sup"]) / 2)),
+            "ancho_pct": ancho_zona_pct(z, precio_actual), "dist_pct": distancia_zona(z, precio_actual),
+            "familias": ", ".join(z.get("familias", [])) + (f" ({origen})" if origen else ""),
+            "bounce": None, "fill_rate": None, "mae": None, "capital": None, "acciones": None, "entrada": None})
+    return filas
+
+
 def anclas_visibles(anclas_val: list[dict] | None, rango: tuple[float, float] | list[float] | None) -> list[dict]:
     """Anclas de valoracion dentro de [0.95 x minimo, 1.04 x maximo] del historial dibujado (igual criterio que antes)."""
     if not anclas_val or not rango:
@@ -937,26 +1006,28 @@ def linea_valor_justo(vj: dict | None, precio: float) -> dict | None:
 def overlays_grafico(datos: dict | None, ticker: str, zonas: list[dict] | None, precio_actual: float | None,
                      anclas_val: list[dict] | None = None, nivel_seleccionado: int | None = None,
                      subtitulo: str | None = None, valor_justo: dict | None = None, regimen: bool = True,
-                     vj_hist: dict | None = None) -> dict:
+                     vj_hist: dict | None = None, superadas: list[dict] | None = None) -> dict:
     """Parte LIGERA del grafico (cambia con toggles, seleccion de fila, capital y valor justo): bandas, anclas, precio,
     linea de valor justo medio y titulo. ``extras`` = precios que la escala debe poder incluir (zonas, valor justo, precio,
-    anclas). Con ``datos`` vacio/None devuelve solo el titulo."""
+    anclas). ``superadas`` = niveles superados ya filtrados por el toggle (None/[] = no se dibujan). Con ``datos``
+    vacio/None devuelve solo el titulo."""
     base = f"{ticker} - Mapa de niveles institucionales" if ticker and ticker != "-" else "Mapa de niveles institucionales"
     titulo = base + (f"  |  {subtitulo}" if subtitulo else "")
     if not datos or datos.get("vacio") or not datos.get("rango"):
         return {"titulo": titulo, "zonas": [], "anclas": [], "precio": None, "vj": None, "extras": [], "regimen": False,
-                "vj_hist": None}
+                "vj_hist": None, "superadas": []}
     px = _num(precio_actual)
     if px is None:
         px = float(datos["c"][-1])
     bandas = bandas_zonas(zonas, px, nivel_seleccionado)
     anclas = anclas_visibles(anclas_val, datos["rango"])
     vj = linea_valor_justo(valor_justo, px)
-    extras = [v for b in bandas for v in (b["lo"], b["hi"])] + [px] + [a["precio"] for a in anclas]
+    sup = bandas_superadas(superadas, px, nivel_seleccionado)
+    extras = [v for b in bandas + sup for v in (b["lo"], b["hi"])] + [px] + [a["precio"] for a in anclas]
     if vj and not vj["fuera_de_rango"]:
         extras.append(vj["precio"])
     return {"titulo": titulo, "zonas": bandas, "anclas": anclas, "precio": round(px, 4), "vj": vj, "extras": extras,
-            "regimen": bool(regimen and datos.get("regimen")), "vj_hist": vj_hist}
+            "regimen": bool(regimen and datos.get("regimen")), "vj_hist": vj_hist, "superadas": sup}
 
 
 def regimen_json(serie_semanal: list[dict] | None, d: pd.DataFrame) -> dict | None:
@@ -2518,7 +2589,7 @@ def filas_uso_disco(uso: dict, externas: dict | None = None) -> list[tuple[str, 
              ("Caché de datos (SQLite: XBRL, pares, consenso, backtest)", hist.mb(uso.get("cache_sqlite", 0))),
              ("Benchmark del régimen (CSV)", hist.mb(uso.get("benchmark", 0))),
              ("Total gestionado por la app", hist.mb(uso.get("total", 0)))]
-    for clave, nombre in (("stock_act", "STOCK Act (datos del Congreso descomprimidos)"),
+    for clave, nombre in (("stock_act", "STOCK Act (índice por ticker del Congreso)"),
                           ("edgartools", "Caché HTTP de edgartools (SEC)")):
         if externas and clave in externas:
             filas.append((nombre, hist.mb(externas[clave]["bytes"])))
@@ -3272,7 +3343,11 @@ def contenido_modelo() -> list[dict]:
         f"máximo de una zona es {_es(p['ancho_cluster_atr'], 0)} ATR y {pct0(p['ancho_cluster_pct'])} % del precio, y "
         f"las anclas que quedan sobre el precio o que tienen menos de la mitad de su rango dentro de la banda de "
         f"búsqueda se descartan. También se calcula un «núcleo» aún más estrecho de cada zona, pero "
-        + ("**está activo como rango operativo**." if p["nucleo_operativo"] else
+        + ("**está activo como rango operativo**: es el tramo más corto de la zona que reúne la mayoría (60 %) del "
+           "peso de sus anclas, y cada ancla pesa según el volumen negociado a su precio en los últimos 5 años (Volume "
+           "Profile). En una validación con 32 acciones y un periodo fuera de muestra (2022 en adelante) el ancho "
+           "mediano bajó de 4,1 % a 1,9 % del precio, a cambio de unos 3 puntos menos de órdenes ejecutadas; los "
+           "retornos y la caída máxima no empeoraron." if p["nucleo_operativo"] else
            "**no se usa como rango operativo** (solo queda disponible en los datos)."),
         {"ejemplo": "**Ejemplo REAL con fecha 2026-11-25 (NVDA, solo ilustra el efecto; no es una recomendación):** "
                     "antes, N1 era 104,51 a 114,81 USD y aparecía además una AVWAP por encima del precio; ahora hay un "
@@ -3732,6 +3807,10 @@ class Vista:
                 self.sw_reg = ui.switch("Mostrar régimen", value=True, on_change=lambda e: self.refrescar(solo_figura=True))
                 self._ayuda("regimen")
             with ui.row().classes("w-full items-center no-wrap justify-between"):
+                self.sw_sup = ui.switch("Mostrar niveles superados", value=MOSTRAR_SUPERADOS_POR_DEFECTO,
+                                        on_change=lambda e: self.refrescar()).props("data-sw=superados")
+                self._ayuda("superados")
+            with ui.row().classes("w-full items-center no-wrap justify-between"):
                 self.sw_bt = ui.switch("Backtest (lento)", value=True)
                 self._ayuda("backtest")
             with ui.row().classes("w-full items-center no-wrap justify-between"):
@@ -3859,6 +3938,11 @@ class Vista:
             rows=[], row_key="id", selection="single",
             on_select=self._fila_seleccionada).props("dense flat bordered dark no-data-label=\"Sin zonas: elige un "
                                                      "ticker y pulsa Recalcular\"").classes("w-full")
+        # niveles superados: fila en gris/cursiva y chip con la fecha del cruce (informativos, sin capital ni metricas)
+        self.tabla.props(":table-row-class-fn=\"r => (r.superado ? 'fila-superada' : '')\"")
+        self.tabla.add_slot("body-cell-nivel", "<q-td :props=\"props\">{{ props.value }}<span v-if=\"props.row.superado\" "
+                                               "class=\"chip-superado\" data-fila=\"superada\">superado"
+                                               "{{ props.row.fecha_cruce ? ' ' + props.row.fecha_cruce : '' }}</span></q-td>")
         self.tabla.add_slot("header-cell-dist_pct", _cabecera_con_ayuda(
             "Distancia % de r_sup (precio del límite GTC) al precio actual; negativo = por debajo."))
         self.tabla.add_slot("body-cell-rango", "<q-td :props=\"props\">${{ props.row.r_inf.toFixed(2) }} - "
@@ -5307,26 +5391,41 @@ class Vista:
         av = anclas_valoracion(res)
         zonas = filtrar_zonas(res.get("zonas") or [], act, av, capital)
         self._zonas_vista = zonas
+        sup = self._superadas_vista(res)
         c = res.get("confiabilidad") or {}
         cob = _num(c.get("cobertura"))
         sub = (f"Confluencia {_fmt(res.get('confluencia_score'))}/100 | Confiabilidad {_fmt(c.get('indice'))}/100"
                + ("" if cob is None else f" (cobertura {cob * 100:.0f} %)"))
         cambio = self._vj_cambio_entradas()  # ANTES de _vj_para_grafico, que sincroniza y lo dejaria en False
         vj = self._vj_para_grafico()
-        self._pintar_grafico(res, zonas, av if "valoracion" in act else None, sub, vj)
+        self._pintar_grafico(res, zonas, av if "valoracion" in act else None, sub, vj, sup)
         if solo_figura:
             return
         if cambio:
             self._vj_actualizar()  # entradas nuevas (otro ticker o nuevo Recalcular)
-        filas = filas_tabla(zonas, res.get("backtest_resumen"), res.get("precio_actual"))
+        filas = filas_tabla(zonas, res.get("backtest_resumen"), res.get("precio_actual")) +             filas_superadas(sup, res.get("precio_actual"))
         self.tabla.rows = filas
         self.tabla.selected = [f for f in filas if f["id"] == self.nivel_sel]
         self.tabla.update()
         self._tarjetas(res, zonas)
         self._pintar_confluente()
 
+    def _superadas_vista(self, res: dict | None) -> list[dict]:
+        """Niveles superados visibles: [] con el toggle apagado; si no, los del calculo y los del historial del ticker
+        (la lista del historial ya leida por ``_pintar_historial`` si es del mismo ticker)."""
+        sw = getattr(self, "sw_sup", None)
+        if res is None or (sw is not None and not sw.value):
+            return []
+        lista = self.hist_lista if (getattr(self, "_hist_firma", None) or (None,))[0] == res.get("ticker") else None
+        if lista is None:
+            try:
+                lista = hist.almacen_por_defecto().listar(res.get("ticker") or "")
+            except Exception:  # noqa: BLE001
+                lista = []
+        return zonas_superadas_vista(res, lista)
+
     def _pintar_grafico(self, res: dict | None, zonas: list[dict], anclas: list[dict] | None, sub: str | None,
-                        vj: dict | None = None) -> None:
+                        vj: dict | None = None, superadas: list[dict] | None = None) -> None:
         """Actualiza el grafico Lightweight Charts sin recrearlo: las velas/perfil/marcadores solo se reenvian si cambia el
         ticker o los datos; zonas, anclas, seleccion, precio y valor justo viajan siempre (payload pequeno)."""
         res = res or {}
@@ -5343,7 +5442,7 @@ class Vista:
         self.grafico_overlays = overlays_grafico(self.grafico_datos, ticker, zonas, res.get("precio_actual"), anclas,
                                                  self.nivel_sel, sub, vj,
                                                  regimen=bool(getattr(self, "sw_reg", None) is None or self.sw_reg.value),
-                                                 vj_hist=self._linea_hist(vj))
+                                                 vj_hist=self._linea_hist(vj), superadas=superadas)
         if not self._analisis_visible():   # contenedor fuera del DOM: se envia al volver a Analisis (_grafico_reaplicar)
             self._grafico_pendiente = True
             return

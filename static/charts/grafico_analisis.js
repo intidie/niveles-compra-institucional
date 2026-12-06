@@ -2,7 +2,8 @@
  * Grafico de la pestana Analisis sobre TradingView Lightweight Charts (v5, build standalone servida en local).
  *
  * Un unico grafico (canvas) con un "series primitive" que dibuja, con las MISMAS coordenadas de precio/tiempo del
- * propio grafico: bandas de zonas N1-N4 con etiqueta (sin solaparse), Volume Profile lateral anclado al borde derecho
+ * propio grafico: bandas de zonas N1-N4 con etiqueta (sin solaparse), niveles superados (S1..: gris, borde discontinuo,
+ * informativos), Volume Profile lateral anclado al borde derecho
  * (misma escala vertical y mismo zoom/arrastre que las velas, sin sincronizar dos graficos), anclas de valoracion,
  * trimestres 13F (banda vertical + rombo) y compras Form 4 (triangulo). El valor justo medio es una priceLine nativa
  * (etiqueta en el eje) mas su rotulo. Todos los colores llegan de Python (``tema``): este archivo no tiene literales.
@@ -129,6 +130,19 @@
       ctx.beginPath(); ctx.moveTo(0, y + 0.5); ctx.lineTo(W, y + 0.5); ctx.stroke();
       ctx.setLineDash([]);
     });
+    // niveles superados: zona ya atravesada por el precio -> relleno gris muy tenue y borde discontinuo (informativo)
+    (o.superadas || []).forEach(function (z) {
+      var y0 = sr.priceToCoordinate(z.hi), y1 = sr.priceToCoordinate(z.lo);
+      if (y0 === null || y1 === null || y1 < 0 || y0 > H) return;
+      var c = T.color_superado || T.muted, h = Math.max(2, y1 - y0);
+      ctx.fillStyle = hexA(c, z.sel ? 0.22 : 0.07);
+      ctx.fillRect(0, y0, W, h);
+      ctx.strokeStyle = z.sel ? T.blanco : hexA(c, 0.75);
+      ctx.lineWidth = z.sel ? 2 : 1;
+      ctx.setLineDash([6, 4]);
+      ctx.strokeRect(0.5, y0 + 0.5, W - 1, Math.max(1, h - 1));
+      ctx.setLineDash([]);
+    });
     // bandas de zonas (encima del perfil para teñirlo, debajo de las velas)
     (o.zonas || []).forEach(function (z) {
       var y0 = sr.priceToCoordinate(z.hi), y1 = sr.priceToCoordinate(z.lo);
@@ -186,6 +200,15 @@
       if (y0 === null || y1 === null || y1 < -4 || y0 > H + 4) return;
       var c = T.niveles[z.nivel] || T.muted;
       var it = nuevo(z.etiqueta, (z.sel ? 'bold 12px ' : '11px ') + FUENTE, T.blanco, c, { sel: z.sel, prio: z.sel ? 0 : 3 });
+      it.x = 8; it.y = Math.max(2, Math.min(H - it.h - 2, y0 + 1)); it.yBanda = (y0 + y1) / 2; it.cBanda = c; it.lado = 'izq';
+      items.push(it);
+    });
+    // niveles superados: rotulo gris a la izquierda (menor prioridad que las zonas activas)
+    (o.superadas || []).forEach(function (z) {
+      var y0 = sr.priceToCoordinate(z.hi), y1 = sr.priceToCoordinate(z.lo);
+      if (y0 === null || y1 === null || y1 < -4 || y0 > H + 4) return;
+      var c = T.color_superado || T.muted;
+      var it = nuevo(z.etiqueta, (z.sel ? 'bold 12px ' : 'italic 11px ') + FUENTE, c, hexA(c, 0.7), { sel: z.sel, prio: z.sel ? 0 : 6 });
       it.x = 8; it.y = Math.max(2, Math.min(H - it.h - 2, y0 + 1)); it.yBanda = (y0 + y1) / 2; it.cBanda = c; it.lado = 'izq';
       items.push(it);
     });
@@ -376,6 +399,10 @@
     if (d.q13 && d.q13.length) chip('◆', T.color_13f, 'Acumulación 13F x' + d.q13.length);
     if (o && o.anclas && o.anclas.length) chip('┈', T.color_valoracion, 'Valoración (DCF / P/E)');
     if (o && o.vj) chip('┄', T.color_fair_value, 'Valor justo medio');
+    if (o && o.superadas && o.superadas.length) {
+      chip('┅', T.color_superado || T.muted, 'Niveles superados x' + o.superadas.length);
+      c.lastChild.setAttribute('data-ng', 'leyenda-superados');
+    }
     if (d.vp && d.vp.p && d.vp.p.length) chip('▮', T.color_hvn, 'Volume Profile (HVN naranja)');
   }
 
@@ -484,6 +511,7 @@
     var precio = st.velas.coordinateToPrice(y);
     if (precio !== null) {
       (o.zonas || []).forEach(function (z) { if (precio >= z.lo && precio <= z.hi) lin.push(['t', z.etiqueta]); });
+      (o.superadas || []).forEach(function (z) { if (precio >= z.lo && precio <= z.hi) lin.push(['m', z.etiqueta + ' (informativo)']); });
       var vp = d.vp;
       if (vp && vp.p && vp.p.length && x >= W * (1 - VP_FRAC) - 70) {
         for (var i = 0; i < vp.p.length; i++) {
@@ -539,7 +567,7 @@
     return {
       montado: true, barras: st.n || 0, rango: rg ? [rg.from, rg.to] : null, ancho: st.caja.clientWidth, alto: H,
       precioArriba: st.velas.coordinateToPrice(0), precioAbajo: st.velas.coordinateToPrice(H),
-      zonas: (o.zonas || []).length, anclas: (o.anclas || []).length, form4: (d.form4 || []).length, q13: (d.q13 || []).length,
+      zonas: (o.zonas || []).length, superadas: (o.superadas || []).length, anclas: (o.anclas || []).length, form4: (d.form4 || []).length, q13: (d.q13 || []).length,
       vp: d.vp && d.vp.p ? d.vp.p.length : 0, vj: o.vj ? o.vj.etiqueta : null, lineas: (st.lineas || []).length,
       rotulos: st.rotulos || [], marcas: (st.hits || []).length, errores: ERR.length, titulo: o.titulo || null,
       regimen: !!o.regimen, sma30: st.n30 || 0, sma30Visible: !!(st.sma30 && st.sma30.options().visible),

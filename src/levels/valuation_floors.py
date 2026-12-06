@@ -22,6 +22,8 @@ Fuentes y fallbacks (documentados)
 """
 from __future__ import annotations
 
+import threading
+import time
 import warnings
 
 import numpy as np
@@ -96,7 +98,40 @@ def _unica(s: pd.Series) -> pd.Series:
     return s.sort_index()
 
 
+# Memo de facts por ticker DENTRO de un analisis: ``calcular_pisos_valoracion`` y ``fair_value.extraer_entradas`` piden
+# los mismos companyfacts con segundos de diferencia. La primera llamada guarda una copia; la siguiente del mismo ticker
+# (antes de ``TTL_MEMO_FACTS_S``) se la lleva (se retira del memo: no queda memoria retenida tras el analisis). Mismos
+# datos que una segunda descarga inmediata; los errores no se memorizan. ``vaciar_memo_facts()`` lo vacia.
+TTL_MEMO_FACTS_S = 120.0
+MAX_MEMO_FACTS = 2
+_memo_facts: dict[str, tuple[float, pd.DataFrame]] = {}
+_lock_memo_facts = threading.Lock()
+
+
+def vaciar_memo_facts() -> None:
+    with _lock_memo_facts:
+        _memo_facts.clear()
+
+
 def _facts(ticker_symbol: str) -> pd.DataFrame:
+    """companyfacts XBRL de ``ticker_symbol`` como DataFrame (ver ``_facts_edgar``), con el memo de un analisis."""
+    clave = str(ticker_symbol or "").strip().upper()
+    ahora = time.monotonic()
+    with _lock_memo_facts:
+        for k in [k for k, (t, _) in _memo_facts.items() if ahora - t > TTL_MEMO_FACTS_S]:
+            del _memo_facts[k]
+        previo = _memo_facts.pop(clave, None)
+    if previo is not None:
+        return previo[1]
+    df = _facts_edgar(ticker_symbol)
+    with _lock_memo_facts:
+        _memo_facts[clave] = (time.monotonic(), df.copy(deep=True))
+        while len(_memo_facts) > MAX_MEMO_FACTS:
+            _memo_facts.pop(next(iter(_memo_facts)))
+    return df
+
+
+def _facts_edgar(ticker_symbol: str) -> pd.DataFrame:
     from src.data.sec_edgar import _asegurar_identidad
     from edgar import Company
     _asegurar_identidad()

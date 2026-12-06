@@ -343,19 +343,48 @@ def nombres_componentes(claves) -> str:
     return ", ".join(NOMBRES_COMPONENTES.get(k, k) for k in claves)
 
 
+AVISO_NUBE_SEC = ("Modo nube: 13F y STOCK Act no se consultan por defecto (ahorran unos 20 s por ticker, disco y "
+                  "memoria); se excluyen de la confiabilidad y no cuentan como neutros. Form 4 sí se consulta. "
+                  "Para incluirlos: variable NIVELES_NUBE_SEC_COMPLETO=1 o la app local.")
+
+
+def consultas_sec_activas() -> tuple[bool, bool]:
+    """(13F, STOCK Act) a consultar. Local: ambos. Nube (variable PORT): ninguno salvo ``NIVELES_NUBE_SEC_COMPLETO=1``
+    (el STOCK Act descarga un ZIP de ~23 MB y el 13F cruza 5 gestores; ver docs/RENDIMIENTO.md)."""
+    from src.reporting import userdata
+    if not userdata.en_nube():
+        return True, True
+    completo = os.environ.get("NIVELES_NUBE_SEC_COMPLETO", "").strip().lower() in ("1", "true", "si", "yes")
+    return completo, completo
+
+
 def _lanzar_consultas_sec(ticker: str) -> dict:
-    """Lanza Form 4, 13F y STOCK Act en 3 hilos y devuelve ``{etapa: Future}``. Las funciones se resuelven del modulo en
+    """Lanza Form 4, 13F y STOCK Act en hilos y devuelve ``{etapa: Future}``. Las funciones se resuelven del modulo en
     el momento (los tests las sustituyen con monkeypatch). Cada consulta usa sus propios timeouts de red;
-    ``_resultado_sec`` espera su resultado y relanza su excepcion en el hilo llamador (mismo manejo de errores)."""
+    ``_resultado_sec`` espera su resultado y relanza su excepcion en el hilo llamador (mismo manejo de errores).
+    En la nube 13F y STOCK Act no se lanzan por defecto (``consultas_sec_activas``): faltan en el dict."""
     from concurrent.futures import ThreadPoolExecutor
     from src.data import sec_edgar, stock_act
+    con_13f, con_stock = consultas_sec_activas()
     ex = ThreadPoolExecutor(max_workers=3, thread_name_prefix="sec")
     try:
-        return {"form4": ex.submit(sec_edgar.compras_insiders, ticker),
-                "13f": ex.submit(sec_edgar.obtener_13f_ticker, ticker),
-                "stock_act": ex.submit(stock_act.consultar_flujo_congreso_stock_act, ticker)}
+        out = {"form4": ex.submit(sec_edgar.compras_insiders, ticker)}
+        if con_13f:
+            out["13f"] = ex.submit(sec_edgar.obtener_13f_ticker, ticker)
+        if con_stock:
+            out["stock_act"] = ex.submit(stock_act.consultar_flujo_congreso_stock_act, ticker)
+        return out
     finally:
         ex.shutdown(wait=False)      # los hilos terminan solos al acabar su consulta
+
+
+def _liberar_memoria_sec() -> None:
+    """Suelta la memoria que edgartools retiene tras el paso SEC (~100 MB); nunca rompe el analisis."""
+    try:
+        from src.data.sec_edgar import liberar_memoria_sec
+        liberar_memoria_sec()
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _resultado_sec(pendientes: dict, etapa: str):
@@ -441,9 +470,22 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
                                  "dist_pct": dist_a_r_sup_pct(c["hi"], res["precio_actual"]),
                                  "n_familias": c["n_familias"],
                                  "n_anclas": c["n_anclas"], "familias": c["familias"], "tipos": c["tipos"],
-                                 "fuente": "+".join(c["tipos"])})
+                                 "fuente": "+".join(c["tipos"]),
+                                 # trazabilidad del nucleo ponderado por volumen: cluster completo y anclas del nucleo
+                                 "r_inf_amplio": c.get("lo_amplio", c["lo"]), "r_sup_amplio": c.get("hi_amplio", c["hi"]),
+                                 "anclas_nucleo": list(c.get("anclas_nucleo") or [])})
     except Exception as e:  # noqa: BLE001
         err("zonas", e)
+    # 2a. Niveles superados (informativos: fuera de ranking, scores, capital y backtest). Mismas anclas, banda sobre el
+    #     precio; solo los que el precio ya atraveso a la baja. Un fallo aqui no es un error del analisis.
+    res["zonas_superadas"] = []
+    try:
+        if zonas_raw.get("anclas"):
+            from src.levels import niveles_superados as ns
+            sup = ns.niveles_superados_pit(zonas_raw["anclas"], res["precio_actual"], zonas_raw["atr_semanal"], df)
+            res["zonas_superadas"] = ns.numerar([ns.zona_superada(c, res["precio_actual"], 0) for c in sup])
+    except Exception as e:  # noqa: BLE001
+        res["avisos"].append(f"Niveles superados no disponibles: {type(e).__name__}: {e}")
     prim = zonas_raw.get("primario")
 
     # 2b. Regimen de Weinstein + RS de Mansfield (contexto descriptivo; no interviene en zonas, scores ni valor justo)
@@ -471,7 +513,10 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
         res["valoracion"] = {k: v for k, v in val.items() if k != "anclas"}
         n_val = 0
         if prim:
-            lo, hi = prim["lo"] * 0.98, prim["hi"] * 1.02
+            # Se cuenta sobre el cluster AMPLIO (no el nucleo operativo, mas estrecho): asi la confluencia y los
+            # scores conservan su calibracion original (pesos_calibrados.json se ajusto con clusters completos).
+            lo = prim.get("lo_amplio", prim["lo"]) * 0.98
+            hi = prim.get("hi_amplio", prim["hi"]) * 1.02
             n_val = sum(1 for a in val["anclas"] if lo <= a["precio"] <= hi)
     except Exception as e:  # noqa: BLE001
         err("valoracion", e)
@@ -499,26 +544,35 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
             form4_ok = False
             err("form4", e)
         r13 = None
-        try:
-            r13 = _resultado_sec(pendientes_sec, "13f")
-            res["r13f"] = r13
-            fallidos, consultados = info_consulta_13f(r13)
-            res["r13f_fallidos"], res["r13f_consultados"] = fallidos, consultados
-            res["avisos"].extend(avisos_13f(r13))
-        except Exception as e:  # noqa: BLE001
+        if "13f" not in pendientes_sec or "stock_act" not in pendientes_sec:
+            res["avisos"].append(AVISO_NUBE_SEC)
+        if "13f" not in pendientes_sec:       # nube: no consultado (dato no disponible, no cero)
             r13_ok = False
-            err("13f", e)
+        else:
+            try:
+                r13 = _resultado_sec(pendientes_sec, "13f")
+                res["r13f"] = r13
+                fallidos, consultados = info_consulta_13f(r13)
+                res["r13f_fallidos"], res["r13f_consultados"] = fallidos, consultados
+                res["avisos"].extend(avisos_13f(r13))
+            except Exception as e:  # noqa: BLE001
+                r13_ok = False
+                err("13f", e)
         respaldo = construir_respaldo(res.get("insiders"), form4_ok, r13, r13_ok)
         res["respaldo13f"] = respaldo
-        try:
-            stock = _resultado_sec(pendientes_sec, "stock_act")
-            res["stock_act"] = {k: v for k, v in stock.items() if k != "ultimas_tx"}
-            aviso = aviso_stock_act(stock)
-            if aviso:
-                res["avisos"].append(aviso)
-        except Exception as e:  # noqa: BLE001
-            res["stock_act"] = {"pts": None, "disponible": False, "motivo": f"{type(e).__name__}: {e}"}
-            err("stock_act", e)
+        if "stock_act" not in pendientes_sec:  # nube: no consultado (se excluye de la confiabilidad)
+            res["stock_act"] = {"pts": None, "disponible": False, "motivo": "no consultado en modo nube"}
+        else:
+            try:
+                stock = _resultado_sec(pendientes_sec, "stock_act")
+                res["stock_act"] = {k: v for k, v in stock.items() if k != "ultimas_tx"}
+                aviso = aviso_stock_act(stock)
+                if aviso:
+                    res["avisos"].append(aviso)
+            except Exception as e:  # noqa: BLE001
+                res["stock_act"] = {"pts": None, "disponible": False, "motivo": f"{type(e).__name__}: {e}"}
+                err("stock_act", e)
+        _liberar_memoria_sec()
 
     # 5. Backtest walk-forward del ticker (solo el rango primario N1, no cada zona)
     bt = {}
