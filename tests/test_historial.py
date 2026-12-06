@@ -711,7 +711,9 @@ def _pipeline_sin_red(monkeypatch, df, contador, retraso=0.0):
     def lento(nombre, valor=None, error=None):
         def f(ticker):
             contador[nombre] = contador.get(nombre, 0) + 1
+            ini = _time.perf_counter()
             _time.sleep(retraso)
+            contador.setdefault("_ventanas", {})[nombre] = (ini, _time.perf_counter())
             if error:
                 raise error
             return valor
@@ -740,8 +742,12 @@ def test_sec_en_paralelo_conserva_orden_de_errores_y_avisos(monkeypatch):
     dur = _time.perf_counter() - t0
     assert [e.split(":")[0] for e in r["errores"]] == ["form4", "13f"]       # mismo orden que el pipeline secuencial
     assert r["form4"] is None and r["r13f"] is None and r["stock_act"]["disponible"] is False
-    assert r["respaldo13f"] is not None and cont == {"form4": 1, "13f": 1, "stock": 1, "backtest": 1}
-    assert dur < 0.85                                       # 3 x 0.3 s en paralelo, no 0.9 s en serie
+    assert r["respaldo13f"] is not None and {k: v for k, v in cont.items() if k != "_ventanas"} ==         {"form4": 1, "13f": 1, "stock": 1, "backtest": 1}
+    # Paralelismo comprobado por solapamiento de ventanas (no por tiempo total, que depende de la maquina):
+    # en serie, cada consulta empieza cuando termina la anterior.
+    v = cont["_ventanas"]
+    (ini_a, fin_a), (ini_b, fin_b) = v["form4"], v["13f"]
+    assert max(ini_a, ini_b) < min(fin_a, fin_b)
     sin_sec = m.analizar_ticker("AAA", 1000.0, verbose=False, sec=False)
     assert cont["form4"] == 1 and sin_sec["form4"] is None   # sec=False no lanza consultas
 
