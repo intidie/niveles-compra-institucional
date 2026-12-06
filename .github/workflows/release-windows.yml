@@ -8,7 +8,7 @@
 #   https://github.com/intidie/niveles-compra-institucional/releases/latest/download/NivelesInstitucionales-Setup.exe
 #   del README descargue siempre el ultimo instalador. Ademas un zip portable de la carpeta compilada.
 # - Tiempo esperado: la primera compilacion de Nuitka (pandas, scipy, matplotlib, NiceGUI...) tarda del orden de
-#   40-70 min en windows-latest; con la cache de Nuitka restaurada (ccache/clcache, compilador descargado y modulos
+#   mas de 100 min en windows-latest (v2.0.0 agoto un limite de 100 min); con la cache de Nuitka restaurada (ccache/clcache, compilador descargado y modulos
 #   ya compilados) baja a ~15-30 min. timeout-minutes amplio por eso.
 # - Las actions estan fijadas por SHA de commit (comentario con la version). Sin secretos propios: solo GITHUB_TOKEN.
 name: Release Windows
@@ -24,7 +24,7 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 120
+    timeout-minutes: 350  # maximo de GitHub: 360. La 1a compilacion de Nuitka supero 100 min (v2.0.0).
     permissions:
       contents: write  # necesario para crear el release y adjuntar el instalador
     env:
@@ -86,7 +86,7 @@ jobs:
       - name: Compilar con Nuitka
         id: compilar
         shell: pwsh
-        timeout-minutes: 100
+        timeout-minutes: 300
         run: |
           python build_nuitka.py
           if ($LASTEXITCODE -ne 0) { throw "build_nuitka.py fallo ($LASTEXITCODE)" }
