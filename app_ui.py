@@ -5787,8 +5787,25 @@ def config_ejecucion(env: dict | None = None, pywebview_ok: bool | None = None) 
     return cfg
 
 
+MODULOS_PRECARGA = ("src.validation.scoring", "src.data.sec_edgar", "src.data.stock_act", "src.levels.valuation_floors",
+                    "src.levels.fair_value_ip", "src.validation.backtest_ranges", "src.levels.regimen")
+
+
+def precargar_modulos(modulos=MODULOS_PRECARGA) -> None:
+    """Importa en segundo plano los modulos pesados que la UI carga de forma perezosa (scipy via scoring, edgartools...).
+    Asi la primera pagina y el primer analisis no pagan esas importaciones (~3-5 s, mucho mas en frio)."""
+    import importlib
+    for m in modulos:
+        try:
+            importlib.import_module(m)
+        except Exception:  # noqa: BLE001  (si falla, se importara (y fallara con su mensaje) al usarse)
+            pass
+
+
 def ejecutar() -> None:
+    import threading
     from nicegui import ui
+    app.on_startup(lambda: threading.Thread(target=precargar_modulos, name="precarga", daemon=True).start())
     ui.run(pagina, **config_ejecucion())
 
 
@@ -5856,9 +5873,17 @@ def autotest_empaquetado(ruta_salida: str, dir_tmp: str | None = None) -> bool:
     return ok
 
 
+def principal() -> None:
+    """Punto de entrada (lo llama ``lanzador.py`` y ``python app_ui.py``): autodiagnostico o la app."""
+    if os.environ.get("NIVELES_AUTOTEST"):
+        sys.exit(0 if autotest_empaquetado(os.environ["NIVELES_AUTOTEST"]) else 1)
+    ejecutar()
+
+
 if __name__ in {"__main__", "__mp_main__"}:
     import multiprocessing
     multiprocessing.freeze_support()  # NiceGUI nativo y run.cpu_bound usan multiprocessing (spawn): imprescindible empaquetado
-    if os.environ.get("NIVELES_AUTOTEST") and __name__ == "__main__":
-        sys.exit(0 if autotest_empaquetado(os.environ["NIVELES_AUTOTEST"]) else 1)
-    ejecutar()
+    if __name__ == "__main__":
+        principal()
+    else:
+        ejecutar()  # proceso hijo: ui.run detecta que no es el proceso principal y no arranca otro servidor

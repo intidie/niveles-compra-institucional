@@ -1,5 +1,5 @@
-# Compila la app de escritorio (NiceGUI nativo + pywebview) con Nuitka, la empaqueta con Inno Setup y publica el
-# instalador en GitHub Releases.
+# Compila la app de escritorio (NiceGUI nativo + pywebview) con PyInstaller (build.spec, modo carpeta), la empaqueta
+# con Inno Setup y publica el instalador en GitHub Releases.
 #
 # - Disparadores: tag vX.Y.Z (publica el release) y workflow_dispatch (solo artefactos del workflow).
 # - La version del tag debe coincidir con src/__version__.py; si no, falla antes de compilar.
@@ -7,9 +7,8 @@
 #   NivelesInstitucionales-Setup.exe (nombre fijo, sin version) para que la URL estable
 #   https://github.com/intidie/niveles-compra-institucional/releases/latest/download/NivelesInstitucionales-Setup.exe
 #   del README descargue siempre el ultimo instalador. Ademas un zip portable de la carpeta compilada.
-# - Tiempo esperado: la primera compilacion de Nuitka (pandas, scipy, matplotlib, NiceGUI...) tarda del orden de
-#   mas de 100 min en windows-latest (v2.0.0 agoto un limite de 100 min); con la cache de Nuitka restaurada (ccache/clcache, compilador descargado y modulos
-#   ya compilados) baja a ~15-30 min. timeout-minutes amplio por eso.
+# - Por que PyInstaller y no Nuitka (v2.0.0-v2.1.3): Nuitka tardaba ~95 min por compilacion y su exe fallaba al
+#   arrancar sin diagnostico; PyInstaller compila en minutos y el resultado se prueba igual (autodiagnostico + /health).
 # - Las actions estan fijadas por SHA de commit (comentario con la version). Sin secretos propios: solo GITHUB_TOKEN.
 name: Release Windows
 
@@ -24,7 +23,7 @@ permissions:
 jobs:
   build-windows:
     runs-on: windows-latest
-    timeout-minutes: 350  # maximo de GitHub: 360. La 1a compilacion de Nuitka supero 100 min (v2.0.0).
+    timeout-minutes: 90
     permissions:
       contents: write  # necesario para crear el release y adjuntar el instalador
     env:
@@ -67,38 +66,25 @@ jobs:
         shell: pwsh
         run: python -m pytest -q -W default
 
-      - name: Preparar cache de Nuitka
-        shell: pwsh
-        run: |
-          $dir = Join-Path $env:RUNNER_TEMP "nuitka-cache"
-          New-Item -ItemType Directory -Force $dir | Out-Null
-          "NUITKA_CACHE_DIR=$dir" >> $env:GITHUB_ENV
-
-      - name: Restaurar cache de Nuitka
-        uses: actions/cache/restore@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}\nuitka-cache
-          key: nuitka-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'requirements-build.txt') }}-${{ github.run_id }}
-          restore-keys: |
-            nuitka-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'requirements-build.txt') }}-
-            nuitka-${{ runner.os }}-py312-
-
-      - name: Compilar con Nuitka
+      - name: Compilar con PyInstaller
         id: compilar
         shell: pwsh
-        timeout-minutes: 300
+        timeout-minutes: 45
         run: |
-          python build_nuitka.py
-          if ($LASTEXITCODE -ne 0) { throw "build_nuitka.py fallo ($LASTEXITCODE)" }
+          python -m PyInstaller build.spec --noconfirm --clean
+          if ($LASTEXITCODE -ne 0) { throw "PyInstaller fallo ($LASTEXITCODE)" }
           if (-not (Test-Path "dist\NivelesInstitucionales\NivelesInstitucionales.exe")) { throw "Falta dist\NivelesInstitucionales\NivelesInstitucionales.exe" }
 
-      # Se guarda aunque fallen pasos posteriores para no perder una compilacion larga.
-      - name: Guardar cache de Nuitka
-        if: always() && steps.compilar.outcome != 'skipped'
-        uses: actions/cache/save@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
-        with:
-          path: ${{ runner.temp }}\nuitka-cache
-          key: nuitka-${{ runner.os }}-py312-${{ hashFiles('requirements.txt', 'requirements-build.txt') }}-${{ github.run_id }}
+      # Autodiagnostico del exe (imports perezosos, matplotlib Agg, scipy, recursos, certificados) sin abrir ventana.
+      - name: Autodiagnostico del .exe compilado
+        shell: pwsh
+        run: |
+          $json = Join-Path $env:RUNNER_TEMP "autotest.json"
+          $env:NIVELES_AUTOTEST = $json
+          $env:NIVELES_DATA_DIR = Join-Path $env:RUNNER_TEMP "niveles-autotest"
+          $p = Start-Process -FilePath "dist\NivelesInstitucionales\NivelesInstitucionales.exe" -PassThru -Wait
+          if (Test-Path $json) { Get-Content $json } else { Write-Host "sin autotest.json" }
+          if ($p.ExitCode -ne 0) { throw "El autodiagnostico del exe fallo (codigo $($p.ExitCode))" }
 
       - name: Prueba de humo del .exe compilado (/health)
         shell: pwsh

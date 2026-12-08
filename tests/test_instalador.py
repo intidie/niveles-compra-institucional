@@ -86,7 +86,7 @@ def test_iss_appid_fijo_y_privilegios(iss):
 def test_iss_rutas_y_nombres_del_contrato(iss):
     d = _directivas(iss)
     assert f'#define MyAppExeName "{EXE}"' in iss
-    assert r'"..\dist\NivelesInstitucionales"' in iss  # entrada: salida de build_nuitka.py
+    assert r'"..\dist\NivelesInstitucionales"' in iss  # entrada: salida de PyInstaller (build.spec)
     assert r'"..\dist\installer"' in iss  # salida del instalador
     assert d["OutputDir"] == "{#OutDir}"
     assert d["OutputBaseFilename"] == "NivelesInstitucionales-Setup-{#MyAppVersion}"
@@ -163,9 +163,9 @@ def test_workflow_actions_fijadas_por_sha(wf):
         assert re.fullmatch(r"[\w.-]+/[\w./-]+@[0-9a-f]{40}", u), f"action sin fijar por SHA: {u}"
 
 
-def test_workflow_sin_pyinstaller_ni_secretos(wf_texto):
-    assert "pyinstaller" not in wf_texto.lower()
-    assert "build.spec" not in wf_texto
+def test_workflow_pyinstaller_sin_secretos(wf_texto):
+    assert "PyInstaller build.spec" in wf_texto
+    assert "build_nuitka.py" not in wf_texto
     assert "secrets." not in wf_texto
 
 
@@ -175,19 +175,16 @@ def test_workflow_verifica_version(wf):
     assert "GITHUB_REF_NAME" in paso["run"] and "throw" in paso["run"]
     nombres = [p.get("name", "") for p in _pasos(wf)]
     i_version = nombres.index(paso["name"])
-    i_nuitka = next(i for i, p in enumerate(_pasos(wf)) if "build_nuitka.py" in p.get("run", ""))
-    assert i_version < i_nuitka  # falla antes de la compilacion larga
+    i_compilar = next(i for i, p in enumerate(_pasos(wf)) if "PyInstaller build.spec" in p.get("run", ""))
+    assert i_version < i_compilar  # falla antes de compilar
 
 
-def test_workflow_tests_nuitka_y_cache(wf, wf_texto):
+def test_workflow_tests_compilacion_y_autodiagnostico(wf, wf_texto):
     runs = [p.get("run", "") for p in _pasos(wf)]
     assert any("pip install -r requirements-build.txt" in r for r in runs)
     assert any("pytest" in r for r in runs)
-    assert any("python build_nuitka.py" in r for r in runs)
-    assert "NUITKA_CACHE_DIR" in wf_texto
-    usos = [p.get("uses", "") for p in _pasos(wf)]
-    assert any(u.startswith("actions/cache/restore@") for u in usos)
-    assert any(u.startswith("actions/cache/save@") for u in usos)
+    assert any("python -m PyInstaller build.spec" in r for r in runs)
+    assert "NIVELES_AUTOTEST" in wf_texto  # autodiagnostico del exe antes de la prueba de humo
     setup_py = next(p for p in _pasos(wf) if p.get("uses", "").startswith("actions/setup-python@"))
     assert str(setup_py["with"]["python-version"]) == "3.12" and setup_py["with"]["cache"] == "pip"
 
@@ -218,7 +215,6 @@ def test_readme_descarga_directa_del_instalador():
     texto = _leer(README)
     primera = texto.split("\n## ", 1)[0]
     assert URL_ESTABLE in primera  # boton arriba -> instalador mas reciente
-    assert "pyinstaller" not in texto.lower()
     assert "SmartScreen" in texto and "Ejecutar de todas formas" in texto
     assert "solo para quien ejecuta desde el código" in texto.lower()
 

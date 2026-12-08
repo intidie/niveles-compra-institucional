@@ -1,6 +1,6 @@
 ﻿; Instalador de Windows de "Niveles Institucionales" (Inno Setup 6.3 o superior).
 ;
-; Empaqueta la carpeta standalone que genera `python build_nuitka.py` en
+; Empaqueta la carpeta standalone que genera `python -m PyInstaller build.spec` en
 ; dist\NivelesInstitucionales\ (con NivelesInstitucionales.exe) y produce
 ; dist\installer\NivelesInstitucionales-Setup-<version>.exe.
 ;
@@ -72,7 +72,7 @@
 #endif
 
 #if !FileExists(AddBackslash(DistDir) + MyAppExeName)
-  #error "No existe " + AddBackslash(DistDir) + MyAppExeName + ": ejecuta antes python build_nuitka.py"
+  #error "No existe " + AddBackslash(DistDir) + MyAppExeName + ": ejecuta antes python -m PyInstaller build.spec --noconfirm"
 #endif
 
 [Setup]
@@ -99,7 +99,7 @@ UsePreviousAppDir=yes
 UsePreviousTasks=yes
 UsePreviousLanguage=yes
 ShowLanguageDialog=yes
-; Solo 64 bits (el ejecutable de Nuitka es x64).
+; Solo 64 bits (el ejecutable de PyInstaller es x64).
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0

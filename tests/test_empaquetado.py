@@ -361,8 +361,23 @@ def test_recursos_del_build_existen():
     assert rels <= incluidos, rels - incluidos
 
 
-def test_build_spec_pyinstaller_retirado():
-    assert not os.path.isfile(os.path.join(RAIZ, "build.spec"))
+def test_build_spec_pyinstaller_usa_el_lanzador_ligero():
+    ruta = os.path.join(RAIZ, "build.spec")
+    with open(ruta, encoding="utf-8") as f:
+        spec = f.read()
+    compile(spec, "build.spec", "exec")
+    assert '"lanzador.py"' in spec and '"static"' in spec and "icon.ico" in spec
+
+
+def test_lanzador_no_importa_la_app_en_procesos_hijos():
+    """El lanzador solo importa app_ui dentro de ``if __name__ == "__main__"``: un hijo de multiprocessing (spawn) lo
+    ejecuta como ``__mp_main__`` y no paga la importacion de toda la app (ventana nativa mas rapida)."""
+    import ast
+    with open(os.path.join(RAIZ, "lanzador.py"), encoding="utf-8") as f:
+        arbol = ast.parse(f.read())
+    nivel_superior = [n for n in arbol.body if isinstance(n, (ast.Import, ast.ImportFrom))]
+    nombres = {a.name for n in nivel_superior for a in n.names}
+    assert nombres == {"multiprocessing"}
 
 
 def test_gitignore_salidas_de_compilacion():
