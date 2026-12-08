@@ -19,7 +19,16 @@ $limite = (Get-Date).AddSeconds($TimeoutSec)
 try {
   while ((Get-Date) -lt $limite) {
     Start-Sleep -Seconds 2
-    if ($p.HasExited) { throw "El proceso termino antes de responder (codigo $($p.ExitCode))" }
+    if ($p.HasExited) {
+      # Diagnostico: el exe sin consola escribe su log en <DataDir>\cachepp.log (o %LOCALAPPDATA%).
+      $logs = @()
+      if ($DataDir) { $logs += (Join-Path $DataDir "cachepp.log") }
+      $logs += (Join-Path $env:LOCALAPPDATA "NivelesInstitucionales\cachepp.log")
+      foreach ($l in $logs) {
+        if (Test-Path -LiteralPath $l) { Write-Host "--- $l (ultimas 80 lineas) ---"; Get-Content -LiteralPath $l -Tail 80 }
+      }
+      throw "El proceso termino antes de responder (codigo $($p.ExitCode))"
+    }
     try {
       $r = Invoke-WebRequest -Uri "http://127.0.0.1:$Port/health" -UseBasicParsing -TimeoutSec 5
       if ($r.StatusCode -eq 200 -and $r.Content -match '"status"\s*:\s*"ok"') { $ok = $true; break }
