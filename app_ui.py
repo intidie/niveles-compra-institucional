@@ -97,6 +97,14 @@ if sys.stdout is None or sys.stderr is None:  # exe sin consola: print/uvicorn f
     _log = abrir_log_empaquetado() if userdata.congelado() else open(os.devnull, "w", encoding="utf-8")
     sys.stdout = sys.stdout or _log
     sys.stderr = sys.stderr or _log
+# Una libreria puede imprimir caracteres fuera de la codificacion de la consola (smartmoneyconcepts imprime un emoji
+# al importarse y en Windows (cp1252) eso tumbaba el arranque del exe). Salida tolerante: nunca debe fallar el inicio.
+for _flujo in (sys.stdout, sys.stderr):
+    if _flujo is not None and hasattr(_flujo, "reconfigure"):
+        try:
+            _flujo.reconfigure(errors="replace")
+        except (ValueError, OSError):
+            pass
 preparar_entorno_empaquetado()
 os.environ.setdefault("MPLBACKEND", "Agg")  # charts.py importa pyplot; el servidor no necesita ventana
 
