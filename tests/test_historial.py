@@ -534,7 +534,13 @@ def test_ui_seccion_historial_con_miniaturas_y_dialogo(cliente, cache_vacia):
     assert any("InvestingPro" in t for t in _textos(v.dlg_hist_cifras))
 
 
+def test_politica_por_defecto_no_recalcula_al_abrir():
+    # Abrir la app debe ser instantaneo: un resultado desactualizado se muestra con aviso y boton, sin recalcular solo.
+    assert cr.Politica().auto_recalcular is False
+
+
 def test_ui_resultado_desactualizado_se_marca_y_se_recalcula_solo(cliente, cache_vacia, monkeypatch):
+    cr.guardar_politica(cr.Politica(auto_recalcular=True))   # opcion activable en config_almacenamiento.json
     viejo = dt.datetime.now().astimezone() - dt.timedelta(days=9)
     _guardar_en_disco(_res(), ahora=viejo)
     llamadas = []

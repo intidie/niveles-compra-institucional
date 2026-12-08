@@ -3,7 +3,7 @@
   Crea el acceso directo "Niveles Institucionales.lnk" en el Escritorio para abrir la app sin consola.
 
 .DESCRIPTION
-  El acceso directo ejecuta  <repo>\.venv\Scripts\pythonw.exe app_ui.py  con la carpeta del repo como directorio de
+  El acceso directo ejecuta  <repo>\.venv\Scripts\pythonw.exe lanzador.py  con la carpeta del repo como directorio de
   trabajo y ventana normal (pythonw no abre consola; app_ui.py redirige stdout/stderr a devnull si no existen).
   La carpeta del repo se deduce de la ubicacion de este script ($PSScriptRoot), asi que sirve en cualquier equipo.
   El Escritorio se obtiene con [Environment]::GetFolderPath('Desktop') (respeta OneDrive y redirecciones).
@@ -20,7 +20,7 @@ $ErrorActionPreference = 'Stop'
 
 $repo = $PSScriptRoot
 $pythonw = Join-Path $repo '.venv\Scripts\pythonw.exe'
-$app = Join-Path $repo 'app_ui.py'
+$app = Join-Path $repo 'lanzador.py'
 
 if (-not (Test-Path -LiteralPath $pythonw)) {
     Write-Error "No existe $pythonw. Crea el entorno virtual primero: python -m venv .venv ; .venv\Scripts\pip install -r requirements.txt"
@@ -39,7 +39,7 @@ $destino = Join-Path $Carpeta 'Niveles Institucionales.lnk'
 $shell = New-Object -ComObject WScript.Shell
 $lnk = $shell.CreateShortcut($destino)
 $lnk.TargetPath = $pythonw
-$lnk.Arguments = 'app_ui.py'
+$lnk.Arguments = 'lanzador.py'
 $lnk.WorkingDirectory = $repo
 $lnk.WindowStyle = 1                        # 1 = normal. pythonw no abre consola, asi que no hay nada que ocultar; con 7
                                             # (minimizada) la ventana nativa de la app arrancaba minimizada en la barra de

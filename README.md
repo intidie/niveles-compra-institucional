@@ -163,8 +163,9 @@ Los tests no usan red ni abren servidor y aíslan el directorio de datos de usua
 
 - **Interfaz**: NiceGUI en modo nativo; la ventana la abre **pywebview**, que en Windows usa WebView2 (Edge). Con la
   variable `PORT` la misma app funciona como servidor web sin ventana (Render y pruebas de humo con `GET /health`).
-- **Compilación**: **Nuitka** convierte la app en un ejecutable nativo *standalone* (`python build_nuitka.py` →
-  `dist/NivelesInstitucionales/NivelesInstitucionales.exe`, sin consola).
+- **Compilación**: **PyInstaller** (`build.spec`, modo carpeta) genera
+  `dist/NivelesInstitucionales/NivelesInstitucionales.exe`, sin consola. La entrada es `lanzador.py`, un script mínimo
+  para que los procesos hijos (ventana nativa, cálculos) no recarguen toda la app.
 - **Instalador**: **Inno Setup** (`installer/NivelesInstitucionales.iss`) empaqueta esa carpeta en
   `NivelesInstitucionales-Setup-<versión>.exe`: instalación por usuario sin administrador, desinstalador registrado en
   "Aplicaciones instaladas", asistente en español e inglés y comprobación de WebView2.
@@ -174,7 +175,7 @@ Los tests no usan red ni abren servidor y aíslan el directorio de datos de usua
 
 ```bash
 pip install -r requirements-build.txt
-python build_nuitka.py                                            # dist/NivelesInstitucionales/ (Nuitka compila a C: tarda)
+python -m PyInstaller build.spec --noconfirm                     # dist/NivelesInstitucionales/ (unos minutos)
 iscc /DMyAppVersion=X.Y.Z installer\NivelesInstitucionales.iss   # dist/installer/NivelesInstitucionales-Setup-X.Y.Z.exe
 ```
 
@@ -183,7 +184,7 @@ iscc /DMyAppVersion=X.Y.Z installer\NivelesInstitucionales.iss   # dist/installe
 
 Publicar un release: actualiza `src/__version__.py`, crea el tag `vX.Y.Z` con esa misma versión y súbelo. El workflow
 `.github/workflows/release-windows.yml` verifica que el tag coincide con la versión (si no, falla), ejecuta los tests,
-compila con Nuitka (con caché entre ejecuciones), prueba el `.exe` (`/health`), compila el instalador, lo prueba
+compila con PyInstaller, ejecuta el autodiagnóstico del `.exe`, lo prueba (`/health`), compila el instalador, lo prueba
 (instalación silenciosa, `/health` del exe instalado y desinstalación silenciosa) y adjunta al release:
 
 - `NivelesInstitucionales-Setup-X.Y.Z.exe` (con versión, para el historial);

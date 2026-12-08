@@ -392,7 +392,10 @@ REGLAS_FRESCURA = ("cierre", "dia", "horas", "manual")
 class Politica:
     frescura: str = "cierre"          # cierre | dia | horas | manual (ver docstring del modulo)
     horas_max: float = 24.0           # solo con frescura="horas"
-    auto_recalcular: bool = True      # al abrir un ticker desactualizado se recalcula solo (si no, solo el aviso)
+    # Al abrir un ticker desactualizado: False (defecto) = se muestra al instante con el aviso y el boton Actualizar;
+    # True = se recalcula solo. Era True, pero un analisis completo (30-90 s) al abrir hacia que la app pareciera
+    # tardar minutos en arrancar.
+    auto_recalcular: bool = False
     dias_pesados: int = 30            # calculos pesados (precios + resultado detallado) mas viejos se borran
     max_pesados_por_ticker: int = 5   # ... y mas alla de los ultimos K por ticker
     limite_mb: float = 500.0          # tope del historial + caches de la app; se purga lo mas antiguo (nunca PNG/resumen)
