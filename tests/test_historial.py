@@ -793,3 +793,31 @@ def test_cli_historial_reutiliza_y_guarda(monkeypatch, capsys):
     m.analizar_con_historial("AAA", 1000.0, rap)            # un completo sirve para un rapido
     assert cont["form4"] == 1 and len(hi.almacen_por_defecto().listar("AAA")) == 1
     assert m.parse_args(["--ticker", "AAA", "--historial"]).historial is True
+
+
+def test_dos_calculos_en_el_mismo_instante_no_se_pisan(tmp_path):
+    alm, t = hi.Almacen(str(tmp_path)), dt.datetime(2026, 12, 22, 13, 0, 0).astimezone()
+    ids = [alm.guardar(_res(precio=p), PARAMS_RAPIDO, ESC_P, ESC_IP, ahora=t, ficha=False)["id"] for p in (100.0, 101.0, 102.0)]
+    lista = alm.listar("AAPL")
+    assert len(set(ids)) == 3 and [x["id"] for x in lista] == ids[::-1]
+    assert all(hi.ID_RE.match(i) for i in ids)
+
+
+def test_un_bloqueo_pasajero_de_archivo_no_pierde_el_calculo(tmp_path, monkeypatch):
+    real, fallos = os.replace, []
+
+    def bloqueado(a, b):                       # el antivirus retiene el archivo la primera vez que se toca cada destino
+        if b not in fallos:
+            fallos.append(b)
+            raise PermissionError(5, "Acceso denegado", b)
+        return real(a, b)
+    monkeypatch.setattr(os, "replace", bloqueado)
+    alm = hi.Almacen(str(tmp_path))
+    assert alm.guardar(_res(), PARAMS_RAPIDO, ESC_P, ESC_IP, ficha=False)
+    assert len(fallos) >= 2 and len(alm.listar("AAPL")) == 1
+
+
+def test_un_bloqueo_permanente_si_se_informa(monkeypatch):
+    monkeypatch.setattr("time.sleep", lambda s: None)
+    with pytest.raises(PermissionError):
+        cr.con_reintentos(lambda: (_ for _ in ()).throw(PermissionError(5, "x")))

@@ -340,8 +340,8 @@ class Almacen:
             except ValueError:
                 ahora = None
         resumen = resumen_de(res, parametros, esc_propio, esc_ip, ahora)
-        id_ = resumen["id"]
         with self._lock:
+            id_ = resumen["id"] = self._id_libre(tk, resumen["id"])
             df = res.get("df")
             pesado = {"res": {k: v for k, v in res.items() if k not in ("df", "calculado_en", "calculo_id")},
                       "esc_propio": esc_propio, "esc_ip": esc_ip, "serie": serie}
@@ -365,10 +365,20 @@ class Almacen:
                 pass
         return resumen
 
+    def _id_libre(self, ticker: str, id_: str) -> str:
+        """El mismo id o, si ya existe (dos calculos en el mismo segundo), el siguiente milisegundo libre: nunca se pisa
+        una entrada anterior."""
+        base, ms, tipo = id_[:-6], int(id_[-5:-2]), id_[-1]
+        for k in range(1000):
+            c = f"{base}-{(ms + k) % 1000:03d}-{tipo}"
+            if not os.path.exists(self.ruta(ticker, c, SUF_RESUMEN)):
+                return c
+        return id_
+
     # ---- lectura
     def _leer_resumen(self, ruta: str) -> dict | None:
         try:
-            with open(ruta, encoding="utf-8") as f:
+            with cr.con_reintentos(lambda: open(ruta, encoding="utf-8")) as f:
                 d = json.load(f)
             return d if isinstance(d, dict) and ID_RE.match(str(d.get("id"))) else None
         except (OSError, ValueError):

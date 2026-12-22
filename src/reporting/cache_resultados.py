@@ -289,6 +289,19 @@ def npz_a_df(datos: bytes) -> pd.DataFrame:
 
 
 # ---- escritura atomica ----------------------------------------------------------------------------------------------
+def con_reintentos(fn, *args, intentos: int = 8, espera: float = 0.05):
+    """En Windows el antivirus o el indexador pueden bloquear unos milisegundos un archivo recien creado: PermissionError
+    pasajero. Se reintenta (~1.4 s como mucho) y, si persiste, se lanza."""
+    import time
+    for i in range(intentos):
+        try:
+            return fn(*args)
+        except PermissionError:
+            if i == intentos - 1:
+                raise
+            time.sleep(espera * (i + 1))
+
+
 def escribir_atomico(ruta: str, datos: bytes) -> None:
     d = os.path.dirname(ruta) or "."
     os.makedirs(d, exist_ok=True)
@@ -301,7 +314,7 @@ def escribir_atomico(ruta: str, datos: bytes) -> None:
                 os.fsync(f.fileno())
             except OSError:
                 pass
-        os.replace(tmp, ruta)
+        con_reintentos(os.replace, tmp, ruta)
     except BaseException:
         try:
             os.remove(tmp)
