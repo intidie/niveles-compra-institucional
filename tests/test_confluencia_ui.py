@@ -225,7 +225,7 @@ def test_sma30_causal_desde_el_lunes_siguiente():
 
 
 def test_sma30_del_grafico_no_mira_al_futuro():
-    """Recalcular el regimen con datos truncados a una fecha da la MISMA SMA30 diaria hasta esa fecha."""
+    """Analizar el regimen con datos truncados a una fecha da la MISMA SMA30 diaria hasta esa fecha."""
     df = _df()
     bench = benchmark_sintetico()
     _, sem, _ = m.calcular_regimen(df, bench)

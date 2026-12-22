@@ -12,7 +12,6 @@ if (-not (Test-Path -LiteralPath $Exe)) { throw "No existe el ejecutable: $Exe" 
 
 $env:PORT = "$Port"
 if ($DataDir) { $env:NIVELES_DATA_DIR = $DataDir }
-$nombre = [IO.Path]::GetFileNameWithoutExtension($Exe)
 $p = Start-Process -FilePath $Exe -WorkingDirectory (Split-Path -Parent $Exe) -PassThru
 $ok = $false
 $limite = (Get-Date).AddSeconds($TimeoutSec)
@@ -39,8 +38,9 @@ try {
     if ($pagina.StatusCode -ne 200) { $ok = $false; Write-Host "GET / devolvio $($pagina.StatusCode)" }
   }
 } finally {
-  Get-Process -Name $nombre -ErrorAction SilentlyContinue | Stop-Process -Force
-  Get-Process -Name $nombre -ErrorAction SilentlyContinue | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
+  # Solo el proceso lanzado aqui y sus hijos: en un PC con la app abierta no hay que cerrar la del usuario.
+  & taskkill.exe /F /T /PID $p.Id 2>$null | Out-Null
+  $p | Wait-Process -Timeout 30 -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 2  # libera los bloqueos de archivos antes de desinstalar
 }
 if (-not $ok) { throw "$Exe no respondio en /health en $TimeoutSec s" }

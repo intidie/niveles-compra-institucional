@@ -75,7 +75,7 @@ jobs:
           if ($LASTEXITCODE -ne 0) { throw "PyInstaller fallo ($LASTEXITCODE)" }
           if (-not (Test-Path "dist\NivelesInstitucionales\NivelesInstitucionales.exe")) { throw "Falta dist\NivelesInstitucionales\NivelesInstitucionales.exe" }
 
-      # Autodiagnostico del exe (imports perezosos, matplotlib Agg, scipy, recursos, certificados) sin abrir ventana.
+      # Autodiagnostico del exe (imports perezosos, matplotlib Agg, perfil de volumen, recursos, certificados) sin abrir ventana.
       - name: Autodiagnostico del .exe compilado
         shell: pwsh
         run: |

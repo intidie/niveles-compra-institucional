@@ -226,6 +226,38 @@ Form 4). La caché HTTP de edgartools baja de 7.6 a 4.5 MB porque ya no se piden
 * Tests sin red: `tests/test_rendimiento_sec.py` (26 pruebas: caché frente a camino sin caché con floats cuyo resultado
   depende del orden de la suma, corrupción, fallos no cacheados, orden `glob`, carpeta antigua borrada, memo, nube).
 
+### 5.4 Versión 2.2.0: motor vectorizado, menos memoria y resultados en dos tiempos (2026-12-22)
+
+**Resultados idénticos.** Las huellas (hash de zonas, órdenes y métricas) de NVDA, AAPL, MELI, JPM y SPOT con precios
+congelados son las mismas antes y después; `tests/test_rendimiento_equivalencia.py` compara además cada función nueva con
+la anterior o con scipy.
+
+| Backtest por ticker (60 fechas, s) | NVDA | AAPL | MELI | JPM | SPOT |
+|---|---|---|---|---|---|
+| Antes (2.1.4) | 5.46 | 5.20 | 5.10 | 6.18 | 4.95 |
+| Ahora | 1.40 | 1.62 | 1.74 | 1.61 | 1.63 |
+
+El tiempo ganado se invierte en más muestra: el backtest por ticker pasa de 5 a **8 años** (unas 96 fechas en vez de 60).
+
+| Programa instalado, ventana nativa, NVDA completo (1 ejecución de 2.1.4, 4 de 2.2.0) | 2.1.4 | 2.2.0 |
+|---|---|---|
+| Análisis completo (incluye SEC y red) | 43.1 s, 5 años de backtest | 19-24 s, 8 años de backtest (31 s la primera vez tras actualizar) |
+| Memoria residente en reposo, sin WebView2 | 414 MB | 344 MB |
+| Memoria residente tras analizar, sin WebView2 | 861 MB | 593-613 MB |
+| Memoria 200 s después de analizar, sin WebView2 | sin medir a 200 s (861 MB a los 15 s) | 352 MB |
+| Tamaño en disco | 357 MB | 276 MB |
+
+Qué cambió:
+
+* El filtro gaussiano y la búsqueda de picos están en numpy (`src/levels/senal.py`), iguales a scipy bit a bit: la app ya no
+  carga ni empaqueta scipy.
+* Las velas semanales se calculan una vez por fecha; el histograma de volumen, los order blocks y los swing lows van
+  vectorizados.
+* La valoración corre en paralelo con el resto del análisis.
+* El proceso de cálculo se cierra tras 3 minutos sin uso y se vuelve a abrir al enfocar el buscador.
+* Un ticker nuevo muestra primero precio, niveles y tendencia (unos 5 s; `analizar_ticker(solo_niveles=True)`, mismo
+  código) y después valor justo, SEC y backtest (18-21 s en total). Los límites de los niveles son los mismos en los dos pasos.
+
 ## 6. Diseño del almacenamiento (no calcular dos veces + historial)
 
 Módulos: `src/reporting/cache_resultados.py` (serialización, frescura, política y backtest memoizado) y
@@ -283,7 +315,7 @@ Tras cada guardado y desde «Liberar espacio» (`purgar_automatico`):
 3. **Las fichas PNG y los resúmenes JSON nunca se borran automáticamente**, ni siquiera si el límite no se puede
    cumplir. Solo se borran con el botón «Borrar historial completo».
 
-El botón **Liberar espacio** (panel lateral) muestra lo que ocupan los cálculos guardados, las fichas, la caché
+El botón **Liberar espacio** (engranaje de ajustes) muestra lo que ocupan los cálculos guardados, las fichas, la caché
 SQLite, el benchmark y, de forma informativa, el STOCK Act y la caché HTTP de edgartools. Permite borrar los cálculos
 guardados (conserva las fichas), vaciar la caché de datos o borrar todo el historial.
 
@@ -318,5 +350,3 @@ congresistas). El detalle de Form 4 vive únicamente en el archivo pesado, que s
 * La lista de 13F-HR de cada gestor se refresca cada 12 h: un 13F recién presentado tarda hasta 12 h en verse.
 * El límite de 9-10 peticiones/s es por proceso (limitador de edgartools); dos procesos de cálculo simultáneos podrían
   sumar más.
-* La etiqueta de «Liberar espacio» en `app_ui.py` todavía dice «datos del Congreso descomprimidos» (ahora es el índice
-  de 1.75 MB).

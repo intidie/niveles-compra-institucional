@@ -24,7 +24,7 @@ def _res_rapido(t="AAA", df=None, precio=100.0, entradas=True):
 
 
 def _res_completo(t="AAA", df=None):
-    """Resultado de un Recalcular completo (backtest + SEC) pero SIN entradas de valoracion."""
+    """Resultado de un Analizar completo (backtest + SEC) pero SIN entradas de valoracion."""
     return {"ticker": t, "precio_actual": 105.0, "df": df, "errores": [], "avisos": ["aviso del backtest"],
             "zonas": [{"nivel": 1, "r_inf": 90.0, "r_sup": 95.0, "p_centro": 92.5, "dist_pct": -9.5, "n_familias": 3,
                        "n_anclas": 3, "familias": ["volumen", "ob", "avwap"], "tipos": ["POC", "OB", "AVWAP"],
@@ -99,7 +99,7 @@ def test_estado_vacio_muestra_boton_con_el_ticker_y_no_calcula_solo(cliente, cac
 
 def test_sin_ticker_no_hay_boton(cliente, cache_vacia):
     v = _vista(())
-    assert v.ticker is None and v.vj_fila_calc.visible is False and "Pulsa Recalcular" in v.vj_msg.text
+    assert v.ticker is None and v.vj_fila_calc.visible is False and "Pulsa Analizar" in v.vj_msg.text
 
 
 def test_boton_llama_a_analizar_ticker_sin_backtest_ni_sec(cliente, cache_vacia, espia, df_sintetico):
@@ -161,7 +161,7 @@ def test_fusion_pura():
     assert rapido["avisos"] == []                                       # el rapido no se muta
     assert f({"ticker": "AAA", "precio_actual": None}, rapido)["calculo_rapido"] is True   # previo sin datos: no cuenta
     assert f(None, solo)["avisos"].count(ui_mod.AVISO_CALCULO_RAPIDO) == 1
-    assert "Recalcular" in ui_mod.AVISO_CALCULO_RAPIDO and "backtest" in ui_mod.AVISO_CALCULO_RAPIDO
+    assert "Analizar" in ui_mod.AVISO_CALCULO_RAPIDO and "backtest" in ui_mod.AVISO_CALCULO_RAPIDO
 
 
 # ============================================================================== 4. KPIs, barras, serie y linea tras el calculo rapido
@@ -181,7 +181,7 @@ def test_tras_el_calculo_rapido_se_actualizan_kpis_barras_serie_y_linea(cliente,
     assert v.vj_barras.options["series"][0]["markLine"]["data"]
     assert _anot_fair(v) and f"${fair:,.2f}" in _anot_fair(v)[0]      # linea en Analisis sin tocar el interruptor
     textos = [getattr(e, "text", "") for e in v.avisos.default_slot.children]
-    assert ui_mod.AVISO_CALCULO_RAPIDO in textos              # Avisos de Analisis: sin backtest, Recalcular = completo
+    assert ui_mod.AVISO_CALCULO_RAPIDO in textos              # Avisos de Analisis: sin backtest, Analizar = completo
     assert v.tarj["precio"].text == "$100.00"
 
 

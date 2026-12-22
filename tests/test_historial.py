@@ -518,6 +518,8 @@ def test_ui_seccion_historial_con_miniaturas_y_dialogo(cliente, cache_vacia):
     b = _guardar_en_disco(_res(precio=110.0))
     v = _vista(("AAPL",))
     assert [x["id"] for x in v.hist_lista] == [b["id"], a["id"]]
+    assert not v.hist_cont.default_slot.children            # las miniaturas no se envian hasta abrir la pestana
+    v.tabs.set_value("historial")
     tarjetas = [e for e in v.hist_cont.default_slot.children]
     assert len(tarjetas) == 2 and tarjetas[0].props["data-hist-id"] == b["id"]
     imgs = [e for t in tarjetas for e in t.default_slot.children if isinstance(e, ui.image)]
@@ -591,6 +593,7 @@ def test_ui_boton_actualizar_recalcula_y_anade_entrada(cliente, cache_vacia, mon
     assert llamadas == [("AAPL", True, True)]
     lista = hi.almacen_por_defecto().listar("AAPL")
     assert len(lista) == 2 and all(x["tiene_png"] for x in lista)
+    v.tabs.set_value("historial")
     assert len(v.hist_cont.default_slot.children) == 2
     assert ui_mod.CACHE["AAPL"]["parametros_calculo"] == ui_mod.parametros_ui(True, True)
 

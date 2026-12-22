@@ -253,7 +253,7 @@ def test_pipeline_expone_n_ordenes_n_fills_y_avisa(monkeypatch, df_sintetico):
 def test_pipeline_sin_aviso_con_muestra_suficiente_y_default_5_anios(monkeypatch, df_sintetico):
     _simular(monkeypatch, df_sintetico, n_fills=m.MIN_FILLS_AVISO, n_ordenes=40)
     res = m.analizar_ticker("AAA", 1000, verbose=False)
-    assert res["n_fills"] == m.MIN_FILLS_AVISO and res["anios_backtest"] == 5
+    assert res["n_fills"] == m.MIN_FILLS_AVISO and res["anios_backtest"] == m.ANIOS_BACKTEST
     assert not [a for a in res["avisos"] if a.startswith("muestra pequeña")]
 
 

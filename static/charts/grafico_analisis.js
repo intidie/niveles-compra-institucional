@@ -18,6 +18,7 @@
   var REG = {};
   var ERR = (window.__ngErrores = window.__ngErrores || []);
   var VP_FRAC = 0.20;       // ancho maximo del perfil: 20 % del area de trazado
+  var BARRAS_INICIO = 756;  // 3 anios visibles al abrir (app_ui.RANGO_DEFECTO)
   var PAD_DER = 0.24;       // hueco a la derecha (fraccion de barras) para que las ultimas velas no queden bajo el perfil
   var MESES = ['ene', 'feb', 'mar', 'abr', 'may', 'jun', 'jul', 'ago', 'sep', 'oct', 'nov', 'dic'];
   var FUENTE ="Roboto, 'Segoe UI', -apple-system, Helvetica, Arial, sans-serif";
@@ -199,7 +200,7 @@
       var y0 = sr.priceToCoordinate(z.hi), y1 = sr.priceToCoordinate(z.lo);
       if (y0 === null || y1 === null || y1 < -4 || y0 > H + 4) return;
       var c = T.niveles[z.nivel] || T.muted;
-      var it = nuevo(z.etiqueta, (z.sel ? 'bold 12px ' : '11px ') + FUENTE, T.blanco, c, { sel: z.sel, prio: z.sel ? 0 : 3 });
+      var it = nuevo(z.corta || z.etiqueta, (z.sel ? 'bold 12px ' : '11px ') + FUENTE, T.blanco, c, { sel: z.sel, prio: z.sel ? 0 : 3 });
       it.x = 8; it.y = Math.max(2, Math.min(H - it.h - 2, y0 + 1)); it.yBanda = (y0 + y1) / 2; it.cBanda = c; it.lado = 'izq';
       items.push(it);
     });
@@ -208,7 +209,7 @@
       var y0 = sr.priceToCoordinate(z.hi), y1 = sr.priceToCoordinate(z.lo);
       if (y0 === null || y1 === null || y1 < -4 || y0 > H + 4) return;
       var c = T.color_superado || T.muted;
-      var it = nuevo(z.etiqueta, (z.sel ? 'bold 12px ' : 'italic 11px ') + FUENTE, c, hexA(c, 0.7), { sel: z.sel, prio: z.sel ? 0 : 6 });
+      var it = nuevo(z.corta || z.etiqueta, (z.sel ? 'bold 12px ' : 'italic 11px ') + FUENTE, c, hexA(c, 0.7), { sel: z.sel, prio: z.sel ? 0 : 6 });
       it.x = 8; it.y = Math.max(2, Math.min(H - it.h - 2, y0 + 1)); it.yBanda = (y0 + y1) / 2; it.cBanda = c; it.lado = 'izq';
       items.push(it);
     });
@@ -298,9 +299,9 @@
     st.el = el;
     el.innerHTML = '';
     el.style.display = 'flex'; el.style.flexDirection = 'column'; el.style.position = 'relative';
-    el.style.background = T.bg_panel; el.style.border = '1px solid ' + T.borde; el.style.borderRadius = '4px';
+    el.style.background = T.bg_panel; el.style.border = '1px solid ' + T.borde; el.style.borderRadius = '10px'; el.style.overflow = 'hidden';
     st.cab = document.createElement('div');
-    st.cab.style.cssText = 'padding:6px 10px 2px 10px;color:' + T.txt + ';font:13px ' + FUENTE + ';display:flex;flex-wrap:wrap;gap:4px 14px;align-items:center';
+    st.cab.style.cssText = 'padding:5px 10px 3px 10px;color:' + T.txt + ';font:13px ' + FUENTE + ';display:flex;flex-wrap:wrap;gap:1px 12px;align-items:center';
     st.cab.setAttribute('data-ng', 'cabecera');
     el.appendChild(st.cab);
     st.caja = document.createElement('div');
@@ -368,8 +369,9 @@
     var d = st.datos;
     if (!st.chart || !d || d.vacio || !d.t || !d.t.length) return;
     var n = d.t.length, hayVP = d.vp && d.vp.p && d.vp.p.length;
+    var b = st.barras === undefined ? BARRAS_INICIO : st.barras, v = b > 0 ? Math.min(b, n) : n;   // barras visibles (0 = todas)
     st.chart.priceScale('right').applyOptions({ autoScale: true });
-    st.chart.timeScale().setVisibleLogicalRange({ from: -0.5, to: n - 1 + Math.max(3, n * (hayVP ? PAD_DER : 0.03)) });
+    st.chart.timeScale().setVisibleLogicalRange({ from: n - v - 0.5, to: n - 1 + Math.max(3, v * (hayVP ? PAD_DER : 0.03)) });
   }
 
   function cabecera(st) {
@@ -378,17 +380,14 @@
     c.textContent = '';
     function chip(simbolo, color, texto) {
       var s = document.createElement('span');
-      s.style.cssText = 'white-space:nowrap;font-size:12px;color:' + T.txt;
+      s.style.cssText = 'white-space:nowrap;font-size:11.5px;color:' + T.muted;
       var i = document.createElement('span');
       i.textContent = simbolo + ' ';
       i.style.color = color;
       s.appendChild(i); s.appendChild(document.createTextNode(texto));
       c.appendChild(s);
     }
-    var tit = document.createElement('strong');
-    tit.style.cssText = 'font-size:14px;color:' + T.txt;
-    tit.textContent = (o && o.titulo) || 'Mapa de niveles institucionales';
-    c.appendChild(tit);
+    c.title = (o && o.titulo) || 'Mapa de niveles institucionales';   // el ticker y el precio ya estan en la pagina
     if (!d || d.vacio) return;
     chip('■', T.vela_alza, 'Precio');
     if (d.tiene_sma) chip('┈', T.muted, 'SMA 200D');
@@ -550,6 +549,11 @@
     var st = REG[id];
     if (st && st.chart) { st.chart.priceScale('right').applyOptions({ autoScale: true }); rangoInicial(st); }
   }
+  function rango(id, barras) {   // periodo visible en barras diarias (0 = todo el historial); se recuerda por grafico
+    var st = reg(id);
+    st.barras = barras;
+    if (st.chart) rangoInicial(st);
+  }
   function zoom(id, f) {   // factor > 1 acerca, anclado al borde derecho de los datos
     var st = REG[id];
     if (!st || !st.chart) return null;
@@ -576,6 +580,6 @@
       fvhUltimo: o.vj_hist ? o.vj_hist.ultimo : null, fvhNota: o.vj_hist ? o.vj_hist.nota : null
     };
   }
-  window.NivelesGrafico = { actualizar: actualizar, ajustar: ajustar, zoom: zoom, estado: estado, _reg: REG };
+  window.NivelesGrafico = { actualizar: actualizar, ajustar: ajustar, rango: rango, zoom: zoom, estado: estado, _reg: REG };
   window.addEventListener('error', function (e) { if (e && e.message && /NivelesGrafico|lightweight/i.test(String(e.filename || '') + e.message)) err('window', e.message); });
 })();

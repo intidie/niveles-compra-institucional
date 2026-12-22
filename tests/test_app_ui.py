@@ -299,7 +299,7 @@ def test_ayudas_cubren_los_controles_del_panel():
         assert 20 <= len(texto) <= 260, k
     for k in ui_mod.TOGGLES:
         assert "no se recalculan" in ui_mod.AYUDAS[k]
-    assert "Recalcular" in ui_mod.AYUDAS["backtest"] and "Recalcular" in ui_mod.AYUDAS["sec"]
+    assert "Analizar" in ui_mod.AYUDAS["backtest"] and "Analizar" in ui_mod.AYUDAS["sec"]
 
 
 @pytest.fixture
@@ -320,17 +320,19 @@ def test_vista_construye_tabs_ayudas_y_tema_oscuro(cliente):
     v = ui_mod.Vista()
     v.construir()
     els = list(cliente.elements.values())
-    assert [e.props["name"] for e in els if isinstance(e, ui.tab)] == ["analisis", "valor_justo", "watchlist", "modelo"]
-    assert [e.props["label"] for e in els if isinstance(e, ui.tab)] == ["Análisis", "Valor Justo", "Watchlist", "Modelo"]
-    iconos = [e.props["data-ayuda"] for e in els if isinstance(e, ui.icon) and "data-ayuda" in e.props]
-    assert sorted(iconos) == sorted(ui_mod.AYUDAS)
+    assert [e.props["name"] for e in els if isinstance(e, ui.tab)] == ["analisis", "valor_justo", "watchlist", "historial", "modelo"]
+    assert [e.props["label"] for e in els if isinstance(e, ui.tab)] == ["Análisis", "Valor Justo", "Watchlist", "Historial", "Modelo"]
+    ayudas = [e.props["data-ayuda"] for e in els if "data-ayuda" in e.props]      # iconos (i) y controles de la cabecera
+    assert sorted(ayudas) == sorted(ui_mod.AYUDAS)
     assert len([e for e in els if isinstance(e, ui.tooltip)]) >= len(ui_mod.AYUDAS)
     assert any(isinstance(e, ui.dark_mode) and e.value is True for e in els)
     col = next(e for e in els if isinstance(e, ui.colors))
     assert col.props["dark-page"] == ui_mod.BG_PAGINA and col.props["primary"] == ui_mod.COLORES_QUASAR["primary"]
     assert "color-scheme" in cliente._head_html and ui_mod.BG_POPUP in cliente._head_html
     assert not [e for e in els if isinstance(e, ui.table) and "dark" not in e.props]
-    assert len([e for e in els if isinstance(e, ui.expansion)]) == 11 + 7  # pestaña Modelo (11 secciones) + 7 acordeones de Valor Justo
+    assert len([e for e in els if isinstance(e, ui.expansion)]) == 2 + 7 + 1  # Analisis (2) + Valor Justo (7) + Watchlist (1)
+    v.tabs.set_value("modelo")      # la guia (11 secciones) se construye al abrirla
+    assert len([e for e in cliente.elements.values() if isinstance(e, ui.expansion)]) == 10 + 11
 
 
 def test_vista_refresca_con_datos_sinteticos(cliente, df_sintetico, monkeypatch):
@@ -400,11 +402,11 @@ def test_modelo_secciones_obligatorias_y_estructura():
     ("grafico", ["Velas", "Bandas de colores", "Form 4", "▲", "13F", "◆", "Volume Profile", "naranjas", "doradas",
                  "línea blanca"]),
     ("panel", ["Ticker", "Capital USD", "1000 USD", "3/6", "500,00", "5,2083", "Backtest (lento)", "SEC: Form 4 / 13F",
-               "no se recalculan", "Recalcular", "Necesario", "No necesario", "por ticker",
+               "no se recalculan", "Analizar", "Necesario", "No necesario", "por ticker",
                "no se reparte entre tickers"]),
     ("metricas", ["Fill Rate", "10 órdenes", "Bounce Rate", "MAE", "compré a 100", "-10 %", "60 / 120 / 252",
                   "Dist. a r_sup", "Acciones", "Precio prom. pond.", "rango primario", "no son comparables",
-                  "muestra pequeña: N fills", "backtest de 5 años"]),
+                  "muestra pequeña: N fills", f"backtest de {ui_mod.nucleo.ANIOS_BACKTEST} años"]),
     ("confiabilidad", ["Cobertura", "se excluye", "reescalan", "Score de ranking", "promedio simple", "Score de confluencia",
                        "NO", "probabilidad", "cinco componentes", "no es un cero ni un valor neutro", "sin dato",
                        "solo cuentan los gestores activos", "no respondieron", "cobertura distinta"]),
@@ -720,7 +722,7 @@ def test_vista_sin_cache_invita_a_recalcular_el_ticker_mostrado(cliente, monkeyp
     monkeypatch.delitem(ui_mod.CACHE, "ZZZ", raising=False)
     v = ui_mod.Vista()
     v.construir()
-    assert any("ZZZ" in t and "Recalcular" in t for t in _textos_avisos(v))
+    assert any("ZZZ" in t and "Analizar" in t for t in _textos_avisos(v))
     _guardar_usuario([])
     v2 = ui_mod.Vista()
     v2.construir()
@@ -752,7 +754,7 @@ def test_vista_watchlist_nota_de_capital_cobertura_y_distancia(cliente):
     assert ui_mod.nucleo.NOTA_CAPITAL_BATCH in textos and ui_mod.nota_ranking() in textos
     assert "no se reparte entre tickers" in v.nota_capital.text
     cols = {c["name"]: c["label"] for c in v.tabla_wl.columns}
-    assert "cobertura" in cols and cols["dist_pct"] == "Dist. a r_sup %"
+    assert "cobertura" in cols and cols["dist_pct"] == "Distancia al nivel %"
     assert {c["name"]: c["label"] for c in v.tabla.columns}["dist_pct"] == "Dist. a r_sup %"
     assert "q-tooltip" in v.tabla_wl.slots["body-cell-cobertura"].template  # tooltip con los componentes sin dato
 

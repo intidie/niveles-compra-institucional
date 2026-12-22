@@ -125,15 +125,15 @@ def params_zonas(**kw) -> ParamsZonas:
     return ParamsZonas(**base)
 
 
-def swing_lows_semanales(df: pd.DataFrame, n: int = vl.OB_SWING_SEMANAL) -> list[float]:
+def swing_lows_semanales(df: pd.DataFrame, n: int = vl.OB_SWING_SEMANAL, semanal: pd.DataFrame | None = None) -> list[float]:
     """Pivotes bajistas semanales confirmados: el Low es minimo de +-n semanas (confirmado tras n semanas)."""
-    w = vl.a_semanal(df)
-    lows = w["Low"].values
-    out = []
-    for i in range(n, len(lows) - n):
-        if lows[i] == lows[i - n:i + n + 1].min():
-            out.append(float(lows[i]))
-    return out
+    w = vl.a_semanal(df) if semanal is None else semanal
+    lows = w["Low"].to_numpy()
+    if len(lows) < 2 * n + 1:
+        return []
+    minimos = np.lib.stride_tricks.sliding_window_view(lows, 2 * n + 1).min(axis=1)
+    centro = lows[n:len(lows) - n]
+    return centro[centro == minimos].tolist()
 
 
 def anclas_pit(df: pd.DataFrame, params: ParamsZonas | None = None) -> tuple[list[dict], float, float]:
@@ -146,7 +146,8 @@ def anclas_pit(df: pd.DataFrame, params: ParamsZonas | None = None) -> tuple[lis
     p = params or params_zonas()
     d = vl._normalizar(df)
     px = float(d["Close"].iloc[-1])
-    atr = vl.atr_estructural_semanal(d)
+    w = vl._semanal(d)      # velas semanales: una sola vez por fecha (ATR, Order Blocks y swing lows)
+    atr = vl.atr_estructural_semanal(d, semanal=w)
     vp = vl.volume_profile(d, atr=atr)
     puntual = p.ancho_puntual_atr * atr
     anclas: list[dict] = []
@@ -168,11 +169,11 @@ def anclas_pit(df: pd.DataFrame, params: ParamsZonas | None = None) -> tuple[lis
     for v in vl.avwap_multiciclo(d, None, None).values():  # sin ticker: no consulta EDGAR (sin red, sin look-ahead)
         add("AVWAP", v["avwap"])
     try:
-        for o in vl.order_blocks_semanales(d, px):
+        for o in vl.order_blocks_semanales(d, px, semanal=w):
             add("OB", o["bottom"], o["top"])
     except Exception as e:  # noqa: BLE001
         warnings.warn(f"OB no disponible: {e}")
-    for s in swing_lows_semanales(d):
+    for s in swing_lows_semanales(d, semanal=w):
         add("SWING", s)
     try:
         for v in bandas_log_regresion(d)["bandas"].values():

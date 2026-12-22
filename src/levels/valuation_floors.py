@@ -132,10 +132,24 @@ def _facts(ticker_symbol: str) -> pd.DataFrame:
 
 
 def _facts_edgar(ticker_symbol: str) -> pd.DataFrame:
+    from src.data.fuentes_alternativas import CIK_PREDECESOR
     from src.data.sec_edgar import _asegurar_identidad
     from edgar import Company
     _asegurar_identidad()
-    ef = Company(ticker_symbol).get_facts()
+    df = _tabla_facts(Company(ticker_symbol))
+    cik0 = CIK_PREDECESOR.get(str(ticker_symbol).upper())
+    if cik0:                    # reorganizacion con CIK nuevo (p. ej. SYY 2026): la historia XBRL anterior esta en el CIK antiguo
+        try:
+            df = pd.concat([_tabla_facts(Company(cik0)), df], ignore_index=True)
+        except Exception:  # noqa: BLE001  (el complemento es opcional)
+            pass
+    # Referencia de fecha de presentacion: fin del periodo principal del mismo (fiscal_year, fiscal_period).
+    df["ref_filing"] = df.groupby(["fiscal_year", "fiscal_period"])["period_end"].transform("max")
+    return df
+
+
+def _tabla_facts(compania) -> pd.DataFrame:
+    ef = compania.get_facts()
     try:  # filing_date = fecha real de presentacion (misma cantidad de filas; solo agrega columnas)
         df = ef.to_pandas(include_metadata=True, columns=_COLS_FACTS + ["filing_date", "form_type"])
     except Exception:  # noqa: BLE001  (version de edgartools sin metadata: se cae a ref_filing)
@@ -146,8 +160,6 @@ def _facts_edgar(ticker_symbol: str) -> pd.DataFrame:
         df["filed"] = pd.to_datetime(df["filing_date"], errors="coerce")
     df["numeric_value"] = pd.to_numeric(df["numeric_value"], errors="coerce")
     df["dur"] = (df["period_end"] - df["period_start"]).dt.days
-    # Referencia de fecha de presentacion: fin del periodo principal del mismo (fiscal_year, fiscal_period).
-    df["ref_filing"] = df.groupby(["fiscal_year", "fiscal_period"])["period_end"].transform("max")
     return df
 
 

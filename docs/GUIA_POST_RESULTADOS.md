@@ -20,7 +20,7 @@ Explicación sencilla del resultado de `main.py`. Las cifras provienen de `docs/
 | Distancia % (`dist. a r_sup`) | Qué tan abajo del precio actual está **r_sup**, el precio de tu orden límite GTC. `-12.0 %` = 12 % más barato. Es la **misma referencia** en consola, gráfico, UI y export (nunca al centro de la zona). Las zonas están entre 0.5 % y 30 % bajo el precio. | Consola, gráfico, UI, export (`dist_pct`) |
 | Familias | Tipos distintos de ancla que coinciden: volumen, avwap, ob, swing, logreg. Más familias = zona con más "razones", no más seguridad. | Consola |
 | Capital y acciones | Reparto del `--capital` **de ese ticker** entre sus 3 primeras zonas, proporcional a sus familias. Acciones = capital / r_sup. N4 recibe $0. En modo watchlist cada ticker recibe el capital completo (no se reparte entre tickers). | Consola |
-| Fill Rate | De cada 100 órdenes en el historial, cuántas se llenaron en 63 ruedas. Solo del **rango primario (N1)**, con un backtest de 5 años (`--anios-backtest`). | Consola (línea Backtest), export (`bt_fill_rate`) |
+| Fill Rate | De cada 100 órdenes en el historial, cuántas se llenaron en 63 ruedas. Solo del **rango primario (N1)**, con un backtest de 8 años (`--anios-backtest`). | Consola (línea Backtest), export (`bt_fill_rate`) |
 | Bounce Rate | Tras llenarse: % de casos que subió +5 % antes de caer bajo r_inf menos 3 %, dentro de 20 ruedas. | Export (`bt_bounce`) |
 | MAE | Peor caída desde la entrada (mínimo intradía) en 60 o 252 ruedas. | Export (`bt_mae60_mediana`; JSON: mae252) |
 | Confluencia (0-100) | 60 % por familias de la zona + 40 % por anclas de valoración en la zona (máx. 2). | Consola |
@@ -32,8 +32,8 @@ Explicación sencilla del resultado de `main.py`. Las cifras provienen de `docs/
 
 Nota: en consola salen zonas, confluencia, confiabilidad (con cobertura y `sin dato`), una línea de Backtest, los
 avisos y el **conteo** de etapas con fallo. Retornos y MAE a 120/252 ruedas están en el CSV/JSON exportado. El
-backtest del screener es solo del **rango primario (N1)** y usa 5 años por defecto (`--anios-backtest 5`, unas 60
-fechas mensuales): una muestra pequeña y ruidosa por ticker, **no comparable con el pool** de `docs/METODOLOGIA.md`
+backtest del screener es solo del **rango primario (N1)** y usa 8 años por defecto (`--anios-backtest 8`, unas 96
+fechas mensuales; menos si la acción cotiza desde hace poco): una muestra pequeña y ruidosa por ticker, **no comparable con el pool** de `docs/METODOLOGIA.md`
 (6 tickers, 10 años). Con menos de 10 fills sale el aviso `muestra pequeña: N fills`: trata esas cifras como ruido.
 
 ### Ejemplo ilustrativo (ticker ficticio, no son datos reales)
@@ -94,7 +94,7 @@ Abre `resultados/<TICKER>_niveles.png`.
 - Orden límite: "compra solo si el precio baja a X o menos". **GTC** (Good Till Canceled): sigue activa hasta que se llene o la canceles; algunos brókers la vencen antes (verifica con el tuyo).
 - El backtest asume: orden GTC en **r_sup**, vida de **63 ruedas** (~3 meses). Cuenta como llenada si el mínimo del día es menor o igual a r_sup. El precio de entrada es el menor entre la apertura y r_sup (si abre con gap hacia abajo, compras más barato que tu límite).
 - Escalonar = una orden por zona, con las acciones indicadas. En el ejemplo: 5.682 @ $88.00, 3.546 @ $94.00 y 2.058 @ $81.00 (si tu bróker no admite fracciones, redondea).
-- Solo se auditó el rango primario (N1), con 5 años de historial por defecto (unos 10 a 33 fills, estimación; la consola muestra los reales); la combinación de órdenes y las zonas N2-N4 no se probaron una por una.
+- Solo se auditó el rango primario (N1), con 8 años de historial por defecto (la consola muestra los fills reales); la combinación de órdenes y las zonas N2-N4 no se probaron una por una.
 - Expectativas del pool: se llena ~1 de cada 3 (34.8 %); MSFT 18.6 % y OXY 59.5 %; tarda 15.1 ruedas de media. Las zonas actuales son más estrechas (mediana ~4 % del precio, tope 5 % y 2 ATR) y por eso se tocan menos: en 32 tickers el fill rate bajó 3.7 puntos frente al diseño anterior, y más en acciones de baja volatilidad. Menos llenados es el precio de una zona más precisa; no se demostró mejor rendimiento.
 - El backtest es optimista: un toque exacto cuenta como llenado y no modela comisiones, impuestos ni liquidez.
 - **Si no se llena** en ~63 ruedas: no la dejes olvidada. Cancela, recalcula el screener y coloca órdenes nuevas con las zonas vigentes. No subas el límite "para asegurar" el llenado.
@@ -144,7 +144,7 @@ Abre `resultados/<TICKER>_niveles.png`.
 | Caso OXY | Mediana negativa a 60/120/252 ruedas. | Una zona puede fallar durante meses. |
 | Muestra 13F pequeña | 16 trimestres con compra neta. Solape estricto 6.2 % (1 de 16); rodante 25.0 % vs 29.8 % de un control aleatorio; toque estricto 37.5 %. | Los fondos compraron cerca del mercado y en tendencia; el algoritmo propone zonas profundas. Los niveles **no** coinciden mejor que el azar con las compras 13F. No los uses como "dónde compra el dinero grande". |
 | Sesgos | 6 tickers grandes y ganadores (supervivencia), 10 años mayormente alcistas, órdenes mensuales solapadas (t-stat inflados), sin costos/impuestos/liquidez, Form 4 y STOCK Act sin probar, valoración XBRL no auditada, umbrales fijados a priori (+5 %/20 d, -3 %, ventana de absorción de 6 velas). | Los números son orientativos y optimistas. Los pesos calibrados son casi los a priori: no son evidencia de poder predictivo. |
-| Backtest del screener ≠ pool | Solo rango primario (N1), 5 años por defecto, ~60 fechas mensuales: del orden de 10 a 33 fills por ticker (estimación). El pool usa 6 tickers y 10 años. | Fill, Bounce y MAE de un ticker son más ruidosos y **no comparables** con el pool; con menos de 10 fills la consola avisa `muestra pequeña`. |
+| Backtest del screener ≠ pool | Solo rango primario (N1), 8 años por defecto, ~96 fechas mensuales: unas decenas de fills por ticker. El pool usa 6 tickers y 10 años. | Fill, Bounce y MAE de un ticker son más ruidosos y **no comparables** con el pool; con menos de 10 fills la consola avisa `muestra pequeña`. |
 
 Conclusión práctica:
 - Los niveles sirven como **herramienta de disciplina**: definir de antemano dónde estaría tu entrada, cuánto repartes y cuánta caída aceptas. No son una señal predictiva.
@@ -160,7 +160,7 @@ Conclusión práctica:
 | Sumar el capital de varios tickers como un solo presupuesto | En modo watchlist cada ticker recibe el capital completo: con 10 tickers llenos necesitarías 10 veces ese capital. |
 | Comparar scores con cobertura distinta | Un score con backtest y otro sin él (o con componentes `sin dato`) promedian cosas distintas. |
 | Tratar el ranking como señal | Está dominado por la confluencia (56.7 %), que no mostró relación positiva con el retorno. Solo ordena tu lista de revisión. |
-| Leer el backtest del ticker como el pool | 5 años, solo N1 y pocos fills; con `muestra pequeña: N fills` es ruido. |
+| Leer el backtest del ticker como el pool | 8 años, solo N1 y pocos fills; con `muestra pequeña: N fills` es ruido. |
 | Olvidar los earnings | La consola no los imprime; un gap de resultados puede llenar o romper la orden. |
 | Tratar el índice como probabilidad | 42.5 no es "42.5 % de acierto"; el índice no discrimina resultados. |
 | Creer que N1 es la más cercana | N1 es la más "fuerte"; puede estar a -20 % y no llenarse en meses. |
@@ -177,7 +177,7 @@ Conclusión práctica:
 | Anchored VWAP (AVWAP) | Precio medio ponderado por volumen desde un evento clave (Shannon). |
 | Order Block | Zona semanal de actividad fuerte aún no "mitigada" (concepto Smart Money; sin respaldo académico formal). |
 | Confluencia | Cuántas familias de ancla coinciden en una zona (volumen, avwap, ob, swing, logreg). |
-| Fill Rate | % de órdenes límite que se llenan dentro de su vida (63 ruedas). En el screener, del rango primario (N1) y 5 años. |
+| Fill Rate | % de órdenes límite que se llenan dentro de su vida (63 ruedas). En el screener, del rango primario (N1) y 8 años. |
 | Bounce Rate | % de llenados que suben +5 % antes de perder r_inf menos 3 %, en 20 ruedas. |
 | MAE | Maximum Adverse Excursion: la peor caída desde la entrada (mínimo intradía). |
 | Línea base | Comprar al cierre en cada fecha de recálculo, sin esperar la zona. Sirve para comparar. |

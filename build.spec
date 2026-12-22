@@ -57,10 +57,9 @@ a = Analysis(
     hookspath=[],
     runtime_hooks=[],
     excludes=["tkinter", "pytest", "_pytest", "IPython", "notebook", "numba", "llvmlite", "plotly", "playwright",
-              "nuitka", "PyInstaller"],
-    # scipy.stats falla al importar desde el PYZ ("NameError: name 'obj'..." en _distn_infrastructure: usa dir() sobre
-    # nombres de modulo y rompe con el bytecode precompilado). Se recoge como .py para que Python lo compile al importar.
-    module_collection_mode={"scipy": "py"},
+              "nuitka", "PyInstaller",
+              # scipy (~110 MB en disco) solo se usa en la calibracion sin conexion; la app usa src/levels/senal.py
+              "scipy"],
     noarchive=False,
 )
 pyz = PYZ(a.pure)  # noqa: F821

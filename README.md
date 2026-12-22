@@ -47,7 +47,7 @@ el valor de hoy (interruptor «Valor justo histórico»).
 
 **Régimen de Weinstein (contexto, no una señal).** La pestaña Análisis muestra la etapa de la acción (1 base, 2 avance,
 3 techo, 4 declive, por la media de 30 semanas y su pendiente) y la fuerza relativa de Mansfield frente al S&P 500, con un
-chip de color; el gráfico dibuja la media de 30 semanas y un fondo tenue por etapa (interruptor **Mostrar régimen**). El
+chip de color; el gráfico dibuja la media de 30 semanas y un fondo tenue por etapa (se oculta en el menú **Capas**). El
 bloque **Modelo confluente** junta tres pilares descriptivos (régimen, zona más cercana bajo el precio y valoración) y,
 siempre visible, la nota de la validación pre-registrada: fuera de muestra (2022-2026) el filtro de régimen **no mejoró**
 los resultados de forma significativa y la orden límite en la zona rindió menos que comprar al cierre por intención de
@@ -56,9 +56,16 @@ docs/METODOLOGIA.md §9). La Watchlist añade las columnas Etapa y RS Mansfield 
 
 ## Uso local
 
-Abre la aplicación y, en la pestaña **Análisis**, elige un ticker (por ejemplo `NVDA`), el capital por ticker y pulsa
-**Recalcular**. El botón de estrella guarda el ticker en **tu watchlist**; en la pestaña **Watchlist** el botón Escanear
-calcula solo las acciones de tu lista y las ordena por puntaje. La pestaña **Modelo** explica la metodología.
+Escribe un símbolo (por ejemplo `NVDA`) en el buscador de arriba y pulsa Enter: si no tiene un cálculo guardado se analiza
+solo. Los niveles aparecen en unos segundos y después se completan el valor justo, la SEC y el backtest. Arriba quedan las
+cuatro respuestas (próximo nivel de compra, valor justo, tendencia y solidez de la señal), a la izquierda **Tu lista** y a la
+derecha del gráfico el **Plan de compra**. El resto está plegado en «Todos los niveles y métricas».
+
+- **Analizar** repite el cálculo completo; la estrella guarda la acción en tu lista.
+- El botón **Capas** del gráfico muestra u oculta valor justo, régimen, niveles superados y demás; al lado se elige el rango.
+- El **engranaje** guarda lo que se cambia poco: capital por acción, backtest, SEC y «Liberar espacio».
+- Atajos: `/` busca, `a` analiza y `1`-`5` cambian de pestaña.
+- **Watchlist** escanea toda tu lista y la ordena por puntaje; **Modelo** explica la metodología.
 
 La pestaña **Valor Justo** calcula una batería de modelos de valoración (DCF a 5 y 10 años sobre FCF, EBITDA e ingresos,
 con perpetuidad o múltiplo de salida; P/E, EV/EBITDA, EV/Ingresos, EV/OCF, EV/FCF, P/B, P/FCF, P/S, P/FFO; DDM; EPV; Graham;
@@ -78,7 +85,7 @@ justo (interpolada entre reportes, sombreado verde/rojo) y, en acordeones, las b
 modelos («N modelos activos» abre el detalle) y los sliders de WACC, g y margen de seguridad (se recalculan al instante,
 sin consultar nada). El interruptor **Mostrar Valor Justo** (activado por defecto) dibuja en Análisis solo la línea del Escenario
 Medio. Si el ticker aún no tiene datos, el botón **Calcular valor justo de <TICKER>** de esa pestaña lo obtiene en segundos
-(sin backtest ni consultas Form 4 / 13F); **Recalcular** hace el análisis completo.
+(sin backtest ni consultas Form 4 / 13F); **Analizar** hace el análisis completo.
 
 Lectura honesta: ambos escenarios son **supuestos fijados de antemano, no predicciones**. Con el tope de crecimiento
 de 42 % durante 3 años, márgenes de hasta 55 % y g de 3,5 %, el Medio puede dar valores muy por encima del precio en

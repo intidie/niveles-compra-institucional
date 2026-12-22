@@ -906,7 +906,7 @@ def _clic(cliente, accion):
 def test_vista_tab_valor_justo_y_controles(cliente, vista):
     from nicegui import ui
     els = list(cliente.elements.values())
-    assert [e.props["label"] for e in els if isinstance(e, ui.tab)] == ["Análisis", "Valor Justo", "Watchlist", "Modelo"]
+    assert [e.props["label"] for e in els if isinstance(e, ui.tab)] == ["Análisis", "Valor Justo", "Watchlist", "Historial", "Modelo"]
     assert len(vista.vj_rows) == 23 and set(vista.vj_rows) == set(fv.IDS_MODELOS)
     assert len([e for e in els if isinstance(e, ui.checkbox) and e.text in
                 {m[1] for m in fv.MODELOS}]) == 23
@@ -1094,7 +1094,7 @@ def test_vista_toggle_mostrar_valor_justo_en_analisis(vista):
 def test_vista_sin_analisis_pide_recalcular(cliente):
     v = ui_mod.Vista()
     v.construir()
-    assert "Pulsa Recalcular" in v.vj_msg.text and v.vj_kpi["fair"].text == "n/d" and v.vj_agg is None
+    assert "Pulsa Analizar" in v.vj_msg.text and v.vj_kpi["fair"].text == "n/d" and v.vj_agg is None
     assert all(f["chk"].enabled is False for f in v.vj_rows.values())
     v.sw_vj.value = True
     v.refrescar(solo_figura=True)                          # sin resultado: no lanza ni dibuja la linea

@@ -2193,10 +2193,20 @@ _RF_TTL_FALLO = 300.0        # tras un fallo de red no se reintenta durante 5 mi
 
 
 def _descargar_tnx() -> float | None:
-    import yfinance as yf
-    h = yf.Ticker("^TNX").history(period="5d")
-    cierre = h["Close"].dropna()
-    return float(cierre.iloc[-1]) if len(cierre) else None
+    """^TNX de yfinance; si falla o viene fuera de rango, el rendimiento a 10 anios del Tesoro/FRED (``fuentes_alternativas``)."""
+    from src.data import fuentes_alternativas as fa
+    try:
+        import yfinance as yf
+        cierre = yf.Ticker("^TNX").history(period="5d")["Close"].dropna()
+        v = float(cierre.iloc[-1]) if len(cierre) else None
+    except Exception:  # noqa: BLE001
+        v = None
+    fuente = "^TNX (yfinance)"
+    if normalizar_tnx(v) is None:
+        v, fuente = fa.rf_alternativa()
+    if v is not None:
+        fa.anotar_origen("rf", fuente)
+    return v
 
 
 def obtener_rf(fetch: Any = None, usar_cache: bool = True) -> float | None:
@@ -2411,6 +2421,8 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
         if fx is not None:
             fx, nota_fx = validar_fx(info, fx)
             e.fx_a_cotizacion, e.fx_par = fx, f"{rep_}{cot}=X"
+            from src.data import fuentes_alternativas as fa
+            fu["fx"] = fa.origen("fx:" + e.fx_par, "yfinance", cachear) + ", cache 24 h"
             av.append(f"moneda de reporte ({rep_}) ≠ cotización ({cot}): importes convertidos con el FX vigente "
                       f"{e.fx_par} = {fx:g} (FX único: también los históricos; ver docstring)")
             if nota_fx:
@@ -2449,6 +2461,9 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
             av.append(f"XBRL incompleto ({type(ex).__name__}: {ex}): se usa yfinance donde se pueda")
             edgar_ok = False
     _completar_con_info(e, info, df, sq)
+    if not edgar_ok or e.fecha_ltm is None:
+        _completar_con_estados(e, tk_obj)
+    _flujo_ltm_de_trimestres(e, tk_obj)
     _anexar_ltm_a_historia_anual(e)
     _validar_por_accion(e)
     _crecimientos_forward(e, info)
@@ -2456,7 +2471,8 @@ def extraer_entradas(ticker: str, tk_obj: Any, df: pd.DataFrame, info: dict | No
     _aplicar_consenso(e, ticker, tk_obj, cache_consenso)
     e.rf = rf if rf is not None else obtener_rf()
     if e.rf is not None:
-        fu["rf"] = "^TNX (yfinance), cache 24 h"
+        from src.data import fuentes_alternativas as fa
+        fu["rf"] = fa.origen("rf", "^TNX (yfinance)", cachear) + ", cache 24 h"
     if cachear and edgar_ok and e.fecha_ltm:
         cache_local.guardar(_clave_entradas(ticker, anios, df), e.to_dict(), "entradas", ticker, version=VERSION_CODIGO)
     if modo == "nube":
@@ -2498,10 +2514,20 @@ def normalizar_fx(valor: Any) -> float | None:
 
 
 def _descargar_fx(par: str) -> float | None:
-    import yfinance as yf
-    h = yf.Ticker(par).history(period="5d")
-    c = h["Close"].dropna()
-    return float(c.iloc[-1]) if len(c) else None
+    """Cierre del par en yfinance (``EURUSD=X``); si falla, el tipo de referencia de bancos centrales de Frankfurter."""
+    from src.data import fuentes_alternativas as fa
+    try:
+        import yfinance as yf
+        c = yf.Ticker(par).history(period="5d")["Close"].dropna()
+        v = float(c.iloc[-1]) if len(c) else None
+    except Exception:  # noqa: BLE001
+        v = None
+    fuente = "yfinance"
+    if normalizar_fx(v) is None:
+        v, fuente = fa.fx_frankfurter(par[:3], par[3:6]), "Frankfurter (bancos centrales)"
+    if v is not None:
+        fa.anotar_origen("fx:" + par, fuente)
+    return v
 
 
 def obtener_fx(moneda_reporte: str, moneda_cotizacion: str, fetch: Any = None, usar_cache: bool = True) -> float | None:
@@ -2599,9 +2625,11 @@ _CONC_ANUAL = {
     "rev": _REV + ["ifrs-full:Revenue", "ifrs-full:RevenueFromContractsWithCustomers"],
     "ocf": _OCF + ["ifrs-full:CashFlowsFromUsedInOperatingActivities"],
     "capex": _CAPEX + ["ifrs-full:PurchaseOfPropertyPlantAndEquipmentClassifiedAsInvestingActivities",
-                       "ifrs-full:PurchaseOfPropertyPlantAndEquipment"],
+                       "ifrs-full:PurchaseOfPropertyPlantAndEquipment",       # el siguiente: SAP (incluye intangibles)
+                       "ifrs-full:PurchaseOfPropertyPlantAndEquipmentIntangibleAssetsOtherThanGoodwillInvestmentPropertyAndOtherNoncurrentAssets"],
     "ebit": _EBIT + ["ifrs-full:ProfitLossFromOperatingActivities"],
-    "da": _DA + ["ifrs-full:DepreciationAndAmortisationExpense", "ifrs-full:DepreciationExpense"],
+    "da": _DA + ["ifrs-full:DepreciationAndAmortisationExpense", "ifrs-full:DepreciationExpense",
+                 "ifrs-full:AdjustmentsForDepreciationAndAmortisationExpense"],
     "eps": _EPS + ["ifrs-full:DilutedEarningsLossPerShare"],
     "neto": _NETO + ["ifrs-full:ProfitLossAttributableToOwnersOfParent", "ifrs-full:ProfitLoss"],
     "imp": _IMPUESTO + ["ifrs-full:IncomeTaxExpenseContinuingOperations"],
@@ -2624,6 +2652,28 @@ def _serie_anual(facts, conceptos, splits=None, ajusta=False) -> pd.Series:
         s = s[(s["dur"] >= 350) & (s["dur"] <= 380)]
         out.update(s.set_index("period_end")["numeric_value"].to_dict())
     return pd.Series(out, dtype=float).sort_index() if out else pd.Series(dtype=float)
+
+
+def _flujo_ltm_de_trimestres(e: EntradasValoracion, tk_obj: Any) -> None:
+    """``info["freeCashflow"]`` de Yahoo no es OCF - CapEx (ASML 2026: 10.4 frente a 21.0 mil M EUR en sus propios trimestres) y daba un
+    capex implicito absurdo. Si OCF y FCF salieron de ``info`` (sin LTM en la SEC: 20-F y emisores sin EDGAR), se usan los ultimos 4
+    trimestres CONSECUTIVOS y completos del estado de flujos; si falta alguno no se toca nada."""
+    if e.moneda_conflicto or tk_obj is None or not str(e.fuentes.get("fcf_ltm", "")).startswith("yfinance info"):
+        return
+    if e.fuentes.get("historia") != "anual" and e.fecha_ltm is not None:     # emisor con trimestres en la SEC: EDGAR manda
+        return
+    try:
+        t = tk_obj.quarterly_cashflow
+        cols = sorted(t.columns, reverse=True)[:4]
+        ocf, cx = ([_f(t.loc[n, c]) for c in cols] for n in ("Operating Cash Flow", "Capital Expenditure"))
+    except Exception:  # noqa: BLE001  (sin estados trimestrales: queda el dato de ``info``)
+        return
+    if len(cols) < 4 or None in ocf or None in cx or not 250 <= (pd.Timestamp(cols[0]) - pd.Timestamp(cols[3])).days <= 290:
+        return
+    fx, nota = _f(e.fx_a_cotizacion) or 1.0, "yfinance estados trimestrales (4 trimestres)"
+    e.ocf_ltm, e.capex_ltm = sum(ocf) * fx, abs(sum(cx)) * fx
+    e.fcf_ltm = e.ocf_ltm - e.capex_ltm
+    e.fuentes.update(ocf_ltm=nota, capex_ltm=nota, fcf_ltm=nota + ": OCF - CapEx")
 
 
 def _anexar_ltm_a_historia_anual(e: EntradasValoracion) -> None:
@@ -2656,6 +2706,9 @@ def _extraer_xbrl_anual(e: EntradasValoracion, facts: pd.DataFrame, splits, df, 
     ``info`` (mas reciente: los 20-F llegan con hasta un anio de rezago). Sin deuda en IFRS los multiplos EV no se calculan."""
     av, fu = e.avisos, e.fuentes
     ser = {k: _serie_anual(facts, c, splits, k == "eps") for k, c in _CONC_ANUAL.items()}
+    if ser["da"].empty:              # p. ej. SPOT: depreciacion y amortizacion en dos lineas del flujo de efectivo
+        dep, am = (_serie_anual(facts, [c]) for c in ("ifrs-full:AdjustmentsForDepreciationExpense", "ifrs-full:AdjustmentsForAmortisationExpense"))
+        ser["da"] = dep.add(am, fill_value=0.0)
     rev, ocf = ser["rev"], ser["ocf"]
     base = rev if not rev.empty else ocf
     if base.empty:
@@ -2764,18 +2817,42 @@ def _da_con_amortizacion(facts, da_q: pd.Series) -> pd.Series:
     return out.sort_index()
 
 
+def _factor_escala(x: float | None, ref: float | None) -> float:
+    """Potencia de mil que lleva ``x`` a menos de 3x de ``ref`` cuando difieren > 50x (error de escala del XBRL); 1.0 si no aplica."""
+    if not x or not ref or x <= 0 or ref <= 0 or 1 / 50.0 <= x / ref <= 50.0:
+        return 1.0
+    return next((10.0 ** k for k in (-3, 3, -6, 6) if 1 / 3.0 <= x * 10.0 ** k / ref <= 3.0), 1.0)
+
+
+def _reescalar(s: pd.Series, ref: float) -> pd.Series:
+    return s if s is None or s.empty else pd.Series([v * _factor_escala(v, ref) for v in s.to_numpy(dtype=float)], index=s.index)
+
+
+def _ingresos_q(facts) -> pd.Series:
+    """Ingresos trimestrales. ``Revenues`` es el total y manda, salvo en los trimestres en que es MENOR (> 5 %) que los ingresos de
+    contratos con clientes del mismo periodo: ahi el emisor lo usa para un subtotal (OWL: 0.14 B frente a 0.75 B) y vale el mayor."""
+    q = _flujo(facts, _REV)
+    if q.empty:
+        return q
+    c = _flujo(facts, ["us-gaap:RevenueFromContractWithCustomerExcludingAssessedTax"]).reindex(q.index)
+    mal = (q > 0) & (c > 1.05 * q)
+    return q.where(~mal, c) if mal.any() else q
+
+
 def _extraer_xbrl(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios: int = ANIOS_HISTORIA,
                   acciones_info: float | None = None, sq: float | None = None) -> None:
     """Rellena ``e`` desde XBRL: LTM, hasta ``anios`` anios fiscales de historia (+ el LTM actual), series anuales
     alineadas y serie TTM trimestral. La ventana de facts es ``anios + 3`` anios (margen para CAGR a 5Y y multiplos)."""
     fu, av = e.fuentes, e.avisos
-    ult = facts["period_end"].max()
-    facts = facts[facts["period_end"] >= ult - pd.DateOffset(years=anios + 3)]
+    # Un hecho con fecha centinela (ORCL: 2199-12-31) no puede fijar el final de la ventana: dejaba fuera TODA la historia.
+    fin = facts["period_end"]
+    ult = fin[fin <= pd.Timestamp.now() + pd.DateOffset(years=1)].max()
+    facts = facts[(fin >= ult - pd.DateOffset(years=anios + 3)) & (fin <= ult)]
     if e.fx_a_cotizacion:       # moneda de reporte != cotizacion: todo importe monetario pasa a la moneda del precio
         facts = _convertir_facts(facts, e.fx_a_cotizacion, e.moneda_reporte, e.moneda_cotizacion)
     r_adr = _fijar_ratio_adr(e, facts, splits, sq)
     n_hist = anios + 1
-    rev_q, ocf_q, cx_q = _flujo(facts, _REV), _flujo(facts, _OCF), _flujo(facts, _CAPEX)
+    rev_q, ocf_q, cx_q = _ingresos_q(facts), _flujo(facts, _OCF), _flujo(facts, _CAPEX)
     ebit_q, da_q = _flujo(facts, _EBIT), _da_con_amortizacion(facts, _flujo(facts, _DA))
     eps_q = _flujo(facts, _EPS, splits, True) * r_adr         # EPS por accion ordinaria -> por unidad cotizada (ADR)
     fecha = max((q.index[-1] for q in (rev_q, ocf_q, eps_q, ebit_q) if not q.empty), default=None)
@@ -2858,6 +2935,11 @@ def _extraer_xbrl(e: EntradasValoracion, facts: pd.DataFrame, splits, df, anios:
         sh, origen = _asof(sh_q, fecha, 150), "SEC EDGAR XBRL (promedio ponderado basico; sin dilucion)"
     if sh and sh > 0 and "portada" in origen and r_adr != 1.0:
         sh = sh / r_adr
+    k = _factor_escala(sh, _f(acciones_info)) if r_adr == 1.0 and not e.fx_a_cotizacion else 1.0
+    if k != 1.0:                    # p. ej. TBLA 2026: el emisor etiqueto las acciones multiplicadas por mil
+        av.append(f"acciones XBRL ({sh:,.0f}) en otra escala que las cotizadas ({float(acciones_info):,.0f}): se reescalan x{k:g}")
+        sh *= k
+        sh_dil, sh_q = (_reescalar(s, float(acciones_info)) for s in (sh_dil, sh_q))
     if sh and sh > 0:
         e.acciones_diluidas = sh
         fu["acciones_diluidas"] = origen
@@ -2985,6 +3067,51 @@ def _completar_con_info(e: EntradasValoracion, info: dict, df, sq: float | None 
         e.dividend_yield = float(div) / float(e.precio)
     if e.fcf_ltm is None:
         e.avisos.append("FCF no disponible")
+
+
+def _completar_con_estados(e: EntradasValoracion, tk_obj: Any) -> None:
+    """Emisores SIN datos en SEC EDGAR (p. ej. SMEGF, ENR.DE): completa lo que ``info`` no trae (capex, D&A, tasa impositiva, intereses e
+    historia anual) con los estados financieros de yfinance. TTM = suma de 4 trimestres completos; si no los hay, el ultimo ejercicio.
+    Con presentaciones en la SEC no se llama (EDGAR manda)."""
+    if e.moneda_conflicto or tk_obj is None:
+        return
+    fx, fu = _f(e.fx_a_cotizacion) or 1.0, e.fuentes
+
+    def tabla(attr):
+        try:
+            t = getattr(tk_obj, attr, None)
+            return t if t is not None and len(t) and len(t.columns) else None
+        except Exception:  # noqa: BLE001
+            return None
+
+    def fila(t, nombre):
+        if t is None or nombre not in t.index:
+            return []
+        s = t.loc[nombre]
+        return [_f(s[c]) for c in sorted(t.columns, reverse=True)]           # de mas reciente a mas antiguo
+
+    def ttm(q, a, nombre):
+        v = fila(q, nombre)[:4]
+        if len(v) == 4 and all(x is not None for x in v):
+            return sum(v)
+        return next((x for x in fila(a, nombre)[:1] if x is not None), None)
+    cf_q, cf_a = tabla("quarterly_cashflow"), tabla("cashflow")
+    is_q, is_a = tabla("quarterly_income_stmt"), tabla("income_stmt")
+    nota = "yfinance (estados financieros; emisor sin datos en SEC EDGAR)"
+    for campo, v in (("capex_ltm", ttm(cf_q, cf_a, "Capital Expenditure")), ("da_ltm", ttm(cf_q, cf_a, "Depreciation And Amortization")),
+                     ("gasto_interes_ltm", ttm(is_q, is_a, "Interest Expense"))):
+        if getattr(e, campo) is None and v is not None:
+            setattr(e, campo, abs(v) * fx)
+            fu[campo] = nota
+    imp, pre = ttm(is_q, is_a, "Tax Provision"), ttm(is_q, is_a, "Pretax Income")
+    if e.tasa_impositiva is None and imp is not None and pre and pre > 0:
+        e.tasa_impositiva, fu["tasa_impositiva"] = _clip(imp / pre, 0.0, TASA_IMPOSITIVA_MAX), nota
+    for campo, t, nombre in (("hist_ingresos", is_a, "Total Revenue"), ("hist_ebitda", is_a, "EBITDA"), ("hist_eps", is_a, "Diluted EPS"),
+                             ("hist_fcf", cf_a, "Free Cash Flow")):
+        v = [x * fx for x in fila(t, nombre)[::-1] if x is not None]
+        if not getattr(e, campo) and v and not (campo == "hist_eps" and e.ratio_adr):
+            setattr(e, campo, v)
+            fu[campo] = nota
 
 
 # --- Serie historica del Valor Justo (estilo GuruFocus GF Value) -----------------------------------------------------

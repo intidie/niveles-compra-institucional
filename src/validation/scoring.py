@@ -34,7 +34,6 @@ import sys
 
 import numpy as np
 import pandas as pd
-from scipy import stats
 
 from src.reporting import userdata
 
@@ -192,11 +191,12 @@ def indice_desde_modulos(backtest_resumen: dict | None, respaldo13f: dict | None
     return calcular_indice_confiabilidad(comp, pesos)
 
 
-# --- Calibracion empirica ---------------------------------------------------------------------------------
+# --- Calibracion empirica (sin conexion con la app: scipy se importa solo aqui, no al calcular una accion) ---------------
 def _t_dos_grupos(a: pd.Series, b: pd.Series) -> float:
     a, b = a.dropna(), b.dropna()
     if len(a) < 5 or len(b) < 5:
         return 0.0
+    from scipy import stats
     return float(stats.ttest_ind(a, b, equal_var=False).statistic)
 
 
@@ -204,6 +204,7 @@ def _t_spearman(x: pd.Series, y: pd.Series) -> tuple[float, float]:
     m = x.notna() & y.notna()
     if m.sum() < 10 or x[m].nunique() < 2:
         return 0.0, 0.0
+    from scipy import stats
     rho = stats.spearmanr(x[m], y[m]).statistic
     t = rho * np.sqrt((m.sum() - 2) / max(1e-12, 1 - rho ** 2))
     return float(rho), float(t)
@@ -279,6 +280,7 @@ def tabla_calibracion(ordenes: pd.DataFrame, pesos: dict) -> pd.DataFrame:
     tab = llen.groupby("tercil", observed=True).agg(n=("score", "size"), score_medio=("score", "mean"),
                                                    bounce=("bounce", "mean"), ret60_media=("ret60", "mean"),
                                                    ret60_mediana=("ret60", "median"), mae60_mediana=("mae60", "median"))
+    from scipy import stats
     rho = stats.spearmanr(llen["score"], llen["bounce"]).statistic
     rho60 = stats.spearmanr(llen["score"], llen["ret60"]).statistic
     tab.attrs["spearman_bounce"], tab.attrs["spearman_ret60"], tab.attrs["n"] = float(rho), float(rho60), len(llen)

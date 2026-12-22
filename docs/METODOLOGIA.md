@@ -326,6 +326,80 @@ Variantes (todas estructura acumulada; ningun parametro optimizado): V0 vigente 
 
 **Niveles superados (informativos).** `src/levels/niveles_superados.py`: las mismas anclas y reglas (`backtest_ranges.clusters_banda`) en la banda [precio x 0.995, precio x 1.30]; un cluster cuenta como superado solo si el precio estuvo por encima (cierre > r_sup) y luego cerro bajo r_inf (`fecha_cruce` = ese primer cierre). En la app se anaden zonas de calculos guardados del ticker que el precio cerro por debajo despues de esa fecha y que hoy no quedan bajo el precio. No entran en el ranking, los scores, el reparto de capital ni el backtest (`res["zonas_superadas"]`, separado de `res["zonas"]`).
 
+### 8.6 Revision de la metodologia con literatura y un holdout nuevo (2026-12-22)
+
+Pregunta: hay alguna mejora de los niveles con buena fuente que se sostenga fuera de muestra? **Respuesta: ninguna de las 4 candidatas supero el cribado; no se cambia ningun parametro.** El metodo vigente (V2 de 8.5) se midio ademas, por primera vez, en 33 tickers que nunca intervinieron en su diseno.
+
+**Fuentes consultadas** (entre parentesis, lo que se abrio):
+
+| Fuente | Que aporta | Que implica aqui |
+|---|---|---|
+| Osler (2000), *Support for Resistance*, FRBNY Economic Policy Review (texto completo) | Divisas intradia, 6 firmas, 1996-98: rebote en 60.8 % de los toques de niveles publicados frente a 56.2 % en niveles arbitrarios; aun hay efecto 5 dias despues. Que varias firmas coincidan en un nivel, o la "fuerza" que le asignan, no mejora el rebote de forma util | Los soportes informan, pero poco. Pone en duda que mas confluencia sea mejor nivel (candidata C3) |
+| Osler (2003), *Currency Orders and Exchange Rate Dynamics* (version previa, FRBNY Staff Report 125, texto completo) | ~9700 ordenes de un gran banco: las de toma de beneficios se agrupan en numeros redondos y las stop-loss justo detras | Mecanismo plausible de los soportes, en divisas. No se probo como ancla |
+| Chung y Bellotti (2021), arXiv 2101.07410 (texto completo) | EURUSD, Brent y Lloyds, intradia: mas rebotes previos, mas probabilidad de otro; el efecto decae con el tiempo, de forma distinta segun el activo | Dar mas peso a lo reciente (C2) y usar pivotes previos (C4) |
+| Grinblatt y Han (2005), *Prospect theory, mental accounting, and momentum* (version previa de 2004, texto completo) | Precio de referencia = costo medio de los tenedores con pesos por rotacion, truncado a 5 anios; la ganancia latente explica el momentum | Ancla de costo (C1) y perfil con decaimiento (C2) |
+| Frazzini (2006), *Journal of Finance* 61(4) (solo resumen) | La deriva tras noticias es mayor cuando ganancia latente y noticia tienen el mismo signo | Apoya C1 de forma indirecta; no estudia soportes |
+| Lo, Mamaysky y Wang (2000), *Journal of Finance* 55(4) (texto) | Varios patrones tecnicos dan informacion incremental en acciones de EE. UU. 1962-1996, sin que eso implique beneficios de trading | Prudencia al interpretar |
+| Linnainmaa (2010), *Journal of Finance* 65(4) (solo resumen) | Las ordenes limite sufren seleccion adversa: se llenan justo cuando el precio cae | Medir por orden colocada, no solo por orden llenada |
+| Bhattacharya, Holden y Jacobsen (2012), *Management Science* 58(2) (solo resumen) | Exceso de compras justo por debajo de numeros redondos en acciones | Efecto de un centavo, irrelevante para zonas de ~2 % de ancho |
+
+La busqueda no encontro ningun contraste revisado por pares de que los nodos del perfil de volumen (POC, HVN) predigan rebotes en acciones. El trabajo de George y Hwang (2004) sobre el maximo de 52 semanas no se pudo abrir y no se usa como respaldo.
+
+**Criterio fijado antes de descargar precios.** Cribado en los 32 tickers de 8.5, solo ordenes colocadas hasta 2021-12-31 (el tramo 2022-2026 ya se gasto en V0-V5). Metrica primaria `itt252`: retorno desde la entrada hasta colocacion + 252 ruedas, 0 si la orden no se llena o no hay rango, sobre todas las fechas. La diferencia pareada con el vigente equivale a la diferencia en exceso sobre comprar al cierre. IC95 por bootstrap de bloques de ticker (5000), p unilateral por inversion de signo por ticker (20000) y Holm sobre las 4. Puertas: ancho mediano <= +0.5 pp; fill >= -3 pp y limite inferior > -6 pp; bounce >= -3 pp; medianas de ret60 y ret252 >= -1 pp; mediana de MAE60 >= -0.5 pp; cobertura >= -3 pp. Puerta placebo: la ventaja en `itt252` sobre zonas del mismo ancho con la distancia (en ATR) permutada entre fechas del ticker no puede ser menor que la del vigente, porque `itt252` premia por si sola estar mas cerca del precio en un mercado alcista. Pasa el cribado: diferencia > 0, p de Holm < 0.10 y todas las puertas. Solo los supervivientes se evaluan, una vez, en el holdout.
+
+Candidatas (sin ajuste de parametros): **C1** ancla extra en el costo medio de Grinblatt-Han (rotacion media supuesta del 100 % anual, modulada por el volumen relativo: no hay acciones en circulacion por fecha); **C2** perfil de volumen con esos mismos pesos de decaimiento en lugar de 5 anios planos; **C3** zona primaria = la mas cercana con >= 2 familias (si no hay, la mas cercana); **C4** maximos semanales confirmados (+-10 semanas) hoy bajo el precio como ancla.
+
+| Cribado IS (32 tickers, 2016-2021) | Vigente | C1 costo | C2 decaimiento | C3 cercania | C4 maximos |
+|---|---|---|---|---|---|
+| Fechas / ordenes validas | 1952 / 1866 | 1952 / 1878 | 1952 / 1938 | 1952 / 1866 | 1952 / 1891 |
+| Cobertura | 95.6 % | 96.2 % | 99.3 % | 95.6 % | 96.9 % |
+| Ancho mediano | 1.62 % | 1.65 % | 1.60 % | 1.61 % | 1.69 % |
+| Distancia mediana al precio | 16.2 % | 15.3 % | 13.8 % | 12.2 % | 16.3 % |
+| Fill rate | 24.4 % | 25.9 % | 31.1 % | 30.7 % | 24.7 % |
+| Bounce | 55.8 % | 53.5 % | 54.6 % | 53.2 % | 56.8 % |
+| Ret. mediana 60 / 252 | 8.5 / 30.3 % | 8.4 / 28.8 % | 7.7 / 25.7 % | 7.0 / 27.4 % | 8.4 / 31.1 % |
+| MAE60 mediana | -8.7 % | -8.3 % | -7.8 % | -8.0 % | -8.5 % |
+| `itt252` media | 8.9 % | 9.0 % | 10.3 % | 10.2 % | 10.0 % |
+| Dif. `itt252` (pp, IC95) | | +0.09 [-0.95, 0.79] | +1.37 [0.14, 2.56] | +1.22 [0.54, 1.96] | +1.09 [-0.13, 2.75] |
+| p / p de Holm | | 0.466 / 0.466 | 0.018 / 0.054 | 0.0005 / 0.002 | 0.085 / 0.169 |
+| Dif. de ventaja sobre placebo (pp, IC95) | | -0.11 [-1.04, 0.62] | -0.53 [-3.27, 1.35] | +0.06 [-0.60, 0.75] | +0.25 [-0.42, 1.00] |
+| Puertas incumplidas | | ret252, placebo | ret252, placebo | ret60, ret252 | ninguna |
+| Pasa | | no | no | no | no (Holm) |
+
+**Decision: no se adopta ninguna.** C2 y C3 ganan por orden colocada porque ponen la orden mas cerca y se llenan ~6 pp mas, no porque el nivel sea mejor: frente al placebo no hay ventaja adicional detectable y la entrada empeora (mediana de ret252 -4.6 y -2.8 pp). Es un intercambio entre llenar mas y entrar mejor, no una mejora. C4 es la unica que cumple todas las puertas, pero su ventaja no se distingue del azar tras corregir por 4 pruebas; queda como hipotesis para datos futuros. Por el criterio, ninguna se ejecuto en el holdout.
+
+**El metodo vigente en tickers nuevos.** Lista: constituyentes del S&P 500 a 2016-11-30 (Wikipedia, revision 752336101), menos los 32 y los del pool; 3 por cada uno de los 11 sectores GICS, por sorteo con semilla 20261222, con historia desde antes de 2012 y viva hoy: F, TRIP, SIG, STZ, CPB, BF-B, FTI, APA, RIG, GS, WFC, CME, REGN, BSX, HUM, LUV, NSC, FAST, GEN, EBAY, KLAC, VMC, ALB, EMN, DLR, KIM, VNO, VZ, T, LUMN, NI, NRG, ED. Se saltaron 8 sorteados sin serie utilizable (FOX, APC, MYL, ENDP, AGN, SEE, LVLT, FTR). 3805 ordenes validas, 1651 llenadas; ancho mediano 1.98 % (p90 3.27 %), cobertura 98.6 %. Placebo: 50 zonas por orden, mismo ancho, distancia en ATR sorteada entre las del mismo ticker.
+
+| Holdout, todas las fechas (medias) | Vigente | Placebo | Dif. (pp) | IC95 por ticker | IC95 por anio |
+|---|---|---|---|---|---|
+| Fill rate | 43.4 % | 42.6 % | +0.8 | [-0.3, 1.9] | [-5.6, 7.3] |
+| Bounce | 54.3 % | 50.8 % | +3.6 | [1.5, 5.7] | [1.4, 5.5] |
+| Ret. 60 ruedas | 6.1 % | 3.8 % | +2.3 | [1.5, 3.1] | [1.1, 3.6] |
+| Ret. 120 ruedas | 9.6 % | 7.4 % | +2.2 | [1.0, 3.4] | [0.0, 4.9] |
+| Ret. 252 ruedas | 20.7 % | 14.7 % | +6.0 | [3.7, 8.4] | [1.5, 11.4] |
+| Ret. 252 menos comprar al cierre ese dia | 9.2 % | 8.3 % | +0.9 | [0.3, 1.7] | [-0.6, 2.4] |
+| MAE 60 | -14.1 % | -13.8 % | -0.3 | [-0.7, 0.0] | [-1.2, 0.6] |
+| MAE 252 | -24.8 % | -25.0 % | +0.2 | [-0.7, 1.1] | [-1.9, 1.6] |
+| `itt252` (por orden con rango) | 8.5 % | 5.9 % | +2.6 | [1.5, 4.0] | [0.3, 6.1] |
+
+Medianas del vigente: ret60 3.7 %, ret252 10.3 %, MAE60 -10.8 %.
+
+| Holdout por periodo de colocacion (vigente; dif. con el placebo, IC95 por ticker) | Hasta 2021 | Desde 2022 |
+|---|---|---|
+| Fill rate | 38.8 %; -3.8 pp [-6.7, -0.9] | 48.4 %; +5.8 pp [2.7, 9.0] |
+| Bounce | 54.2 %; +5.2 pp [1.0, 9.5] | 54.5 %; +1.8 pp [-0.9, 5.0] |
+| Ret. media 252 | 23.0 %; +10.0 pp [6.5, 13.6] | 18.2 %; +1.3 pp [-1.0, 3.5] |
+| `itt252` | 8.6 %; +3.4 pp [1.8, 5.4] | 8.3 %; +1.6 pp [0.8, 2.6] |
+| `itt252` menos comprar al cierre | -3.8 pp [-6.2, -1.4] | -7.0 pp [-10.9, -3.2] |
+
+Lectura:
+* **Se sostiene segun lo fijado de antemano** (ancho <= 2.5 %; fill y bounce a <= 5 pp del OOS de 8.5, 38.8 % y 57.8 %; retorno y MAE no peores que el placebo). El nivel elige mejor que una zona al azar en rebote y retorno, no en caida maxima (MAE).
+* **La ventaja es menor en los anios recientes:** desde 2022 solo `itt252` y el retorno a 60 ruedas superan al placebo con IC95 por ticker sobre cero; bounce y ret252 no. Buena parte de los +6.0 pp a 252 ruedas viene de *cuando* se llenan las ordenes: descontando comprar al cierre el mismo dia quedan +0.9 pp.
+* **Esperar al nivel tiene costo de oportunidad:** por orden colocada, el metodo rinde 5.2 pp menos a 252 ruedas que comprar al cierre (IC95 [-7.6, -2.8]), porque el 57 % de las ordenes no se llena y ese efectivo se cuenta al 0 %. El +9.2 pp de las ordenes llenadas es casi todo mecanico (el placebo obtiene +8.3): se compro mas barato. Los niveles sirven para decidir a que precio entrar, no demuestran que esperar gane a comprar ya.
+* **Los rezagados importan:** la mediana de ret252 tras el llenado es ~0 % en consumo discrecional y energia y -4.0 % en consumo basico (~345 ordenes y 3 tickers por sector: orientativo). El nivel no arregla una empresa que se deteriora; por eso conviene leerlo junto al valor justo y el regimen.
+
+Limitaciones: (1) supervivencia: los 8 saltados pueden incluir empresas que quebraron o fueron adquiridas, y su ausencia favorece las cifras; (2) el holdout es nuevo en tickers, no en calendario: comparte 2016-2026 con los 32; (3) ordenes solapadas, y el bootstrap por ticker no recoge choques comunes de mercado (por eso se da tambien por anio, con solo ~10 bloques); (4) la rotacion del 100 % anual de C1 y C2 es una aproximacion: un fallo de C1 no refuta a Grinblatt-Han; (5) efectivo al 0 %, sin costos ni impuestos; (6) el placebo del cribado uso 20 zonas por orden, numero que el criterio no fijaba. La evidencia de Osler y de Chung y Bellotti es intradia y sobre todo en divisas; extrapolarla a acciones a un anio es una hipotesis, no un resultado.
+
 ## 9. Modelo confluente filtrado por regimen (Weinstein + Mansfield)
 
 Modulo: `src/validation/regimen_backtest.py` (reproducir con `.\.venv\Scripts\python.exe -m src.validation.regimen_backtest`);
@@ -658,3 +732,41 @@ ruedas y 0.24 pp a 252 (no cambia ninguna conclusion). El resultado se guarda en
 tickers en 7 procesos 194 s; valor justo de 32 tickers (EDGAR) 84 s. Con caches: ordenes etiquetadas 6 s y estadistica
 (2000 bootstrap y 2000 permutaciones por contraste, IS y OOS) 30 s. El cross-check con vectorbt (3 s) se ejecuta aparte
 en un venv aislado y su JSON se incorpora si existe en el cache. Tests sin red: `tests/test_regimen_backtest.py`.
+
+## 10. Valor justo frente a InvestingPro y fuentes de datos (2026-12-22, v2.2.0)
+
+**Referencias.** 97 valores publicados por InvestingPro de 76 tickers, con los insumos reconstruidos a la fecha de cada valor. Un
+valor que el modelo no puede calcular cuenta como error del 100 %.
+
+| Version | Error absoluto medio | Mediano | Sin valor |
+|---|---|---|---|
+| 2.1.4 | 16.94 % | 12.56 % | 2 |
+| 2.2.0 | 14.98 % | 11.84 % | 1 |
+
+Los cambios son correcciones de datos, no ajustes de parametros: historia de la SEC perdida (ORCL por una fecha 2199; SYY, DIS, CI y
+MRVL por cambio de CIK), etiquetas IFRS ausentes (SPOT, SAP), ingresos parciales (OWL), acciones x1000 (TBLA), y flujo de caja de
+emisores extranjeros tomado de sus 4 ultimos trimestres en vez del campo `freeCashflow` de Yahoo, que no es OCF - CapEx (ASML: 10.4
+frente a 21.0 mil M EUR). NVDA, AVGO, NFLX, JPM, O y KO no cambian; ASML y TSM si, y quedan mas cerca de InvestingPro.
+
+| Referencia | InvestingPro | 2.1.4 | 2.2.0 |
+|---|---|---|---|
+| MELI (2026-11-30) | 1688.99 | +16.2 % | +16.2 % |
+| SMEGF (2026-11-30) | 160.64 | +11.8 % | +9.9 % |
+| MU (2026-11-30) | 973.36 | -5.3 % | -5.3 % |
+| SPOT (2026-11-30) | 544.98 | -7.4 % | -8.3 % |
+| TKO (2026-11-30) | 250.51 | -0.9 % | -0.9 % |
+| ASML (2026-11-12) | potencial -3.6 % | +22.8 % | +14.2 % |
+| TSM (2026-11-12) | potencial +12.9 % | +10.8 % | +4.5 % |
+
+**Cambio de metodo rechazado.** Se probo acercar el metodo a la documentacion publica de Finbox (medianas de todo el sector, DDM con
+dividendo ajustado, EPV activo, g de 3.8 %, prima de 5.0 %). La ganancia no se distingue de cero (+0.18 pp, IC95 [-3.3, +3.9]; gana en
+43 valores y pierde en 54) y empeora MU, SPOT y TKO. No se adopta.
+
+**Fuentes.** La tasa a 10 anios usa ^TNX y, si falla, US Treasury y FRED; el tipo de cambio usa yfinance y, si falla, Frankfurter. Son
+gratuitas y sin clave. Descartadas: Stooq y Nasdaq (sin respuesta), Damodaran (medias anuales), datos masivos de la SEC (duplican
+`companyfacts`), FMP (plan gratuito sin confirmar).
+
+**Limites.** InvestingPro no publica sus pares, su consenso ni sus cifras normalizadas: no se puede reproducir exactamente. Las 97
+referencias sirvieron para encontrar los defectos, asi que no son una validacion independiente. Pendiente: en algunos emisores de
+EE. UU. sin cadena trimestral de CapEx en la SEC (TKO, VZ, FCX, JLL, INCY, CI) sigue usandose el flujo de caja del resumen de Yahoo;
+FDX pierde su historia por un cambio de ejercicio fiscal.

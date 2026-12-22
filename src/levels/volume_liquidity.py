@@ -23,8 +23,8 @@ import warnings
 
 import numpy as np
 import pandas as pd
-from scipy.ndimage import gaussian_filter1d
-from scipy.signal import find_peaks
+
+from src.levels.senal import find_peaks, gaussian_filter1d
 
 # --- Parametros (cada uno justificado; no son niveles de precio) -------------------------------
 ATR_PERIODO_SEMANAL = 14          # Wilder (1978): periodo canonico de 14 barras.
@@ -39,29 +39,79 @@ OB_SWING_SEMANAL = 10             # Pivotes semanales de +-10 semanas (~2.5 mese
 
 
 # --- Utilidades ---------------------------------------------------------------------------------
+COLUMNAS_OHLCV = ["Open", "High", "Low", "Close", "Volume"]
+
+
+def _ya_normalizado(df: pd.DataFrame) -> bool:
+    """True si ``_normalizar`` no cambiaria nada: indice de fechas naive y ordenado, OHLCV int64/float64 y sin NaN."""
+    ix = df.index
+    if not isinstance(ix, pd.DatetimeIndex) or ix.tz is not None or not ix.is_monotonic_increasing or not ix.is_unique:
+        return False
+    if not df.columns.is_unique or any(c not in df.columns for c in COLUMNAS_OHLCV):
+        return False
+    for c in COLUMNAS_OHLCV:
+        v = df[c].to_numpy()
+        if v.dtype == np.float64:
+            if np.isnan(v).any():
+                return False
+        elif v.dtype != np.int64:
+            return False
+    return True
+
+
 def _normalizar(df: pd.DataFrame) -> pd.DataFrame:
     """Copia con indice naive y columnas OHLCV numericas, sin NaN."""
+    if _ya_normalizado(df):     # camino rapido (cada fecha del backtest renormaliza el mismo historial): misma salida
+        return df[COLUMNAS_OHLCV].copy()
     d = df.copy()
     if getattr(d.index, "tz", None) is not None:
         d.index = d.index.tz_localize(None)
-    d = d[["Open", "High", "Low", "Close", "Volume"]].apply(pd.to_numeric, errors="coerce").dropna()
+    d = d[COLUMNAS_OHLCV].apply(pd.to_numeric, errors="coerce").dropna()
     return d.sort_index()
 
 
-def a_semanal(df: pd.DataFrame) -> pd.DataFrame:
-    """Resample 1W (semana terminada en viernes) conservando OHLCV."""
-    d = _normalizar(df)
+def _semanal_pandas(d: pd.DataFrame) -> pd.DataFrame:
     return d.resample("W-FRI").agg(
         {"Open": "first", "High": "max", "Low": "min", "Close": "last", "Volume": "sum"}
     ).dropna()
 
 
-def atr_estructural_semanal(df: pd.DataFrame, periodo: int = ATR_PERIODO_SEMANAL) -> float:
-    """ATR de Wilder sobre velas semanales; unidad de 'ruido estructural' para bins y clustering."""
-    w = a_semanal(df)
-    pc = w["Close"].shift(1)
-    tr = pd.concat([w["High"] - w["Low"], (w["High"] - pc).abs(), (w["Low"] - pc).abs()], axis=1).max(axis=1)
-    atr = tr.ewm(alpha=1.0 / periodo, adjust=False, min_periods=periodo).mean()
+def _semanal(d: pd.DataFrame) -> pd.DataFrame:
+    """Velas W-FRI de ``d`` ya normalizado. Con fechas sin hora y volumen entero (suma exacta) agrega con numpy, con el
+    mismo resultado que ``resample("W-FRI").agg(...).dropna()`` y ~20 veces mas rapido; si no, usa pandas."""
+    if d.empty:
+        return _semanal_pandas(d)
+    dias = d.index.to_numpy().astype("datetime64[D]")
+    vol = d["Volume"].to_numpy()
+    entero = vol.dtype == np.int64 or bool(np.isfinite(vol).all() and (vol == np.floor(vol)).all()
+                                           and np.abs(vol).sum() < 2 ** 53)
+    if not entero or not (dias == d.index.to_numpy()).all():
+        return _semanal_pandas(d)
+    n_dia = dias.astype(np.int64)
+    viernes = n_dia + (1 - n_dia) % 7             # dia 0 = jueves 1970-01-01: el viernes que cierra la semana
+    ini = np.concatenate(([0], np.flatnonzero(viernes[1:] != viernes[:-1]) + 1))
+    fin = np.concatenate((ini[1:], [len(d)])) - 1
+    ix = pd.DatetimeIndex(viernes[ini].astype("datetime64[D]").astype(d.index.dtype), name=d.index.name)
+    return pd.DataFrame({"Open": d["Open"].to_numpy()[ini], "High": np.maximum.reduceat(d["High"].to_numpy(), ini),
+                         "Low": np.minimum.reduceat(d["Low"].to_numpy(), ini), "Close": d["Close"].to_numpy()[fin],
+                         "Volume": np.add.reduceat(vol, ini)}, index=ix)
+
+
+def a_semanal(df: pd.DataFrame) -> pd.DataFrame:
+    """Resample 1W (semana terminada en viernes) conservando OHLCV."""
+    return _semanal(_normalizar(df))
+
+
+def atr_estructural_semanal(df: pd.DataFrame, periodo: int = ATR_PERIODO_SEMANAL,
+                            semanal: pd.DataFrame | None = None) -> float:
+    """ATR de Wilder sobre velas semanales; unidad de 'ruido estructural' para bins y clustering. ``semanal``: velas de
+    ``a_semanal(df)`` ya calculadas (evita repetir el resampleo)."""
+    w = a_semanal(df) if semanal is None else semanal
+    h, l, c = (w[k].to_numpy(dtype=float) for k in ("High", "Low", "Close"))
+    tr = h - l
+    if len(tr) > 1:   # la primera semana no tiene cierre previo: solo High - Low
+        tr[1:] = np.maximum(np.maximum(tr[1:], np.abs(h[1:] - c[:-1])), np.abs(l[1:] - c[:-1]))
+    atr = pd.Series(tr).ewm(alpha=1.0 / periodo, adjust=False, min_periods=periodo).mean()
     return float(atr.dropna().iloc[-1])
 
 
@@ -94,21 +144,37 @@ def histograma_volumen(lows, highs, vols, lo_g: float, paso: float, n: int,
     """
     if reparto not in REPARTOS:
         raise ValueError(f"reparto desconocido: {reparto!r}; opciones {REPARTOS}")
-    hist = np.zeros(n)
-    for l, h, v in zip(lows, highs, vols):
-        i0 = min(int((l - lo_g) // paso), n - 1)
-        i1 = min(int((h - lo_g) // paso), n - 1)
-        if reparto == "bins" or h <= l or i0 == i1:
-            hist[i0:i1 + 1] += v / (i1 - i0 + 1)
-            continue
-        bordes = lo_g + paso * np.arange(i0, i1 + 2)
-        solape = np.minimum(bordes[1:], h) - np.maximum(bordes[:-1], l)
-        solape = np.clip(solape, 0.0, None)
-        if solape.sum() <= 0:
-            hist[i0:i1 + 1] += v / (i1 - i0 + 1)
-        else:
-            hist[i0:i1 + 1] += v * solape / solape.sum()
-    return hist
+    l, h = np.asarray(lows, dtype=float), np.asarray(highs, dtype=float)
+    v = np.asarray(vols)
+    if l.size == 0:
+        return np.zeros(n)
+    i0 = np.minimum(((l - lo_g) // paso).astype(np.int64), n - 1)
+    i1 = np.minimum(((h - lo_g) // paso).astype(np.int64), n - 1)
+    if i0.min() < 0 or i1.min() < 0:
+        raise ValueError("histograma_volumen: hay precios por debajo de lo_g")
+    m = i1 - i0 + 1                                   # bins que toca cada vela
+    # Una fila por (vela, bin tocado), en el orden de las velas: ``bincount`` acumula en ese orden, asi que cada bin suma
+    # exactamente lo mismo (hasta el ultimo bit) que recorrer las velas una a una.
+    fila = np.repeat(np.arange(l.size), m)
+    pos = np.arange(fila.size) - np.repeat(np.cumsum(m) - m, m)
+    bins = i0[fila] + pos
+    parte = (v / m)[fila]
+    if reparto == "solape":
+        ancha = (h > l) & (m > 1)
+        sel = ancha[fila]
+        f, b = fila[sel], bins[sel]
+        solape = np.clip(np.minimum(lo_g + paso * (b + 1), h[f]) - np.maximum(lo_g + paso * b, l[f]), 0.0, None)
+        # Suma por vela con ``np.sum`` por filas (velas agrupadas por numero de bins): mismo redondeo que vela a vela.
+        ms = m[ancha]
+        ini = np.cumsum(ms) - ms
+        total = np.empty(ms.size)
+        for k in np.unique(ms):
+            q = np.flatnonzero(ms == k)
+            total[q] = solape[ini[q, None] + np.arange(k)].sum(axis=1)
+        tot = np.repeat(total, ms)
+        with np.errstate(divide="ignore", invalid="ignore"):
+            parte[sel] = np.where(tot > 0, v[f] * solape / tot, parte[sel])
+    return np.bincount(bins, weights=parte, minlength=n)
 
 
 def value_area(hist: np.ndarray, pct: float = VALUE_AREA_PCT, i_poc: int | None = None) -> tuple[int, int]:
@@ -285,7 +351,7 @@ def _importar_smc():
 
 
 def order_blocks_semanales(df: pd.DataFrame, precio_actual: float | None = None,
-                           swing_length: int = OB_SWING_SEMANAL) -> list[dict]:
+                           swing_length: int = OB_SWING_SEMANAL, semanal: pd.DataFrame | None = None) -> list[dict]:
     """OB alcistas semanales no mitigados cuyo Top esta por debajo del precio actual.
 
     API verificada (smartmoneyconcepts instalada): ``smc.swing_highs_lows(ohlc, swing_length)`` ->
@@ -294,7 +360,7 @@ def order_blocks_semanales(df: pd.DataFrame, precio_actual: float | None = None,
     perforo el Bottom (MitigatedIndex != 0). Se re-verifica de forma independiente contra los Low posteriores.
     """
     smc = _importar_smc()
-    w = a_semanal(df)
+    w = a_semanal(df) if semanal is None else semanal
     ohlc = w.rename(columns=str.lower)
     precio_actual = float(precio_actual if precio_actual is not None else w["Close"].iloc[-1])
     sw = smc.swing_highs_lows(ohlc, swing_length=swing_length)
@@ -320,10 +386,11 @@ def calcular_anclas_liquidez(df: pd.DataFrame, ticker_symbol: str | None = None,
     """Devuelve {'precio_actual', 'atr_semanal', 'volume_profile', 'avwap', 'order_blocks', 'anclas'}."""
     d = _normalizar(df)
     px = float(d["Close"].iloc[-1])
-    atr = atr_estructural_semanal(d)
+    w = _semanal(d)
+    atr = atr_estructural_semanal(d, semanal=w)
     vp = volume_profile(d, atr=atr)
     av = avwap_multiciclo(d, ticker_symbol, info)
-    obs = order_blocks_semanales(d, px)
+    obs = order_blocks_semanales(d, px, semanal=w)
 
     anclas = [_ancla("POC", "Volume Profile POC", vp["poc"]),
               _ancla("VAL", "Volume Profile VAL", vp["val"]),

@@ -7,7 +7,7 @@ Semantica de las cifras (consola, export y UI usan los mismos textos):
 
 * ``--capital`` es POR TICKER: en modo batch cada activo recibe el capital completo, no se reparte entre tickers.
 * ``dist_pct`` de cada zona es la distancia % de ``r_sup`` (el limite GTC) al precio actual; negativo = por debajo.
-* Backtest (Fill / Bounce / MAE): solo del rango primario (N1), de ``anios_backtest`` anios (def. 5); no es comparable
+* Backtest (Fill / Bounce / MAE): solo del rango primario (N1), de ``anios_backtest`` anios (def. 8); no es comparable
   con el pool de docs/METODOLOGIA.md y con menos de ``MIN_FILLS_AVISO`` fills se avisa "muestra pequena".
 * Un dato NO disponible (Form 4 / 13F / STOCK Act sin respuesta) se excluye de la confiabilidad y baja la cobertura;
   no cuenta como 0 ni como neutro. El 13F cuenta solo gestores activos (los pasivos de indice se ignoran).
@@ -98,7 +98,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.add_argument("--capital", type=float, default=1000.0, help=AYUDA_CAPITAL)
     p.add_argument("--top", type=int, default=10, help="Batch: cuantos activos mostrar/exportar (def. 10)")
     p.add_argument("--periodo", type=str, default="10y", help="Historial yfinance (def. 10y)")
-    p.add_argument("--anios-backtest", type=int, default=5, help="Anios del backtest walk-forward (def. 5)")
+    p.add_argument("--anios-backtest", type=int, default=ANIOS_BACKTEST, help="Anios del backtest walk-forward (def. %(default)s)")
     p.add_argument("--sin-backtest", action="store_true", help="Omite el backtest (mucho mas rapido)")
     p.add_argument("--sin-sec", action="store_true", help="Omite Form 4 / 13F / STOCK Act (sin red SEC)")
     p.add_argument("--sin-grafico", action="store_true", help="No genera graficos")
@@ -406,10 +406,58 @@ def _info_mercado(ticker: str, tk_obj, obtener_info) -> dict:
     return obtener_info(tk_obj)
 
 
-def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_backtest: int = 5,
+def precalentar() -> None:
+    """Importa en el proceso de calculo lo que usara el analisis (~2-3 s). La UI lo pide cuando el usuario va a escribir."""
+    import importlib
+    for m in ("src.data.market_data", "src.data.sec_edgar", "src.data.stock_act", "src.levels.fair_value",
+              "src.levels.valuation_floors", "src.validation.backtest_ranges", "src.levels.regimen"):
+        try:
+            importlib.import_module(m)
+        except Exception:  # noqa: BLE001  (si falla, el analisis lo reportara al usarlo)
+            pass
+
+
+def _lanzar_valoracion(ticker: str, tk_obj, df, info, valor_justo: bool, modo: str | None) -> dict:
+    """Pisos de valoracion y entradas del valor justo en un hilo aparte (red de SEC y yfinance), solapados con zonas,
+    regimen y earnings. Van uno detras de otro porque comparten los facts de EDGAR (memo de ``valuation_floors``)."""
+    from concurrent.futures import ThreadPoolExecutor
+
+    def pisos():
+        from src.levels.valuation_floors import calcular_pisos_valoracion
+        return calcular_pisos_valoracion(ticker, tk_obj, df, info)
+
+    def entradas():
+        from src.levels.fair_value import extraer_entradas
+        kw = {"modo": modo} if modo else {}     # sin ``modo`` el motor decide solo (PORT => nube)
+        return extraer_entradas(ticker, tk_obj, df, info, **kw).to_dict()
+
+    ex = ThreadPoolExecutor(max_workers=1, thread_name_prefix="valoracion")
+    try:
+        out = {"pisos": ex.submit(pisos)}
+        if valor_justo:
+            out["entradas"] = ex.submit(entradas)
+        return out
+    finally:
+        ex.shutdown(wait=False)
+
+
+ANIOS_BACKTEST = 8   # todo lo que permiten 10 anios de precios tras los 2 de calentamiento (~95 ordenes; con 5 eran ~60)
+
+
+def anios_medidos(n_barras: int, pedidos: int) -> int:
+    """Anios que cubre de verdad el backtest: sin historia suficiente (salidas a bolsa recientes) son menos que los pedidos."""
+    from src.validation.backtest_ranges import MIN_BARRAS_WARMUP
+    disponibles = round((n_barras - MIN_BARRAS_WARMUP) / 252)
+    return min(int(pedidos), disponibles) if disponibles >= 1 else int(pedidos)
+
+
+def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_backtest: int = ANIOS_BACKTEST,
                     backtest: bool = True, sec: bool = True, verbose: bool = True, valor_justo: bool = True,
-                    modo: str | None = None) -> dict:
+                    modo: str | None = None, solo_niveles: bool = False) -> dict:
     """Pipeline completo de un ticker. Nunca lanza: los fallos de cada etapa quedan en ``errores``.
+
+    ``solo_niveles``: vista previa (~2 s): precios, zonas, niveles superados y regimen, con el mismo codigo; sin info,
+    earnings, valoracion, SEC ni backtest (quedan como no consultados).
 
     ``periodo``: historial de yfinance (10y por defecto; la UI en la nube pasa "3y"). ``modo`` ("local" | "nube" | None)
     fuerza el modo del valor justo (None = se decide por la variable PORT dentro de ``fair_value``). En local el ``info``
@@ -449,10 +497,13 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
     # SEC (Form 4, 13F) y STOCK Act solo dependen del ticker y son E/S de red: se lanzan YA en hilos y se recogen en el
     # paso 4 en el mismo orden de siempre (mismos avisos/errores, mismo resultado), solapados con zonas, regimen,
     # valoracion y backtest. Ver docs/RENDIMIENTO.md.
-    pendientes_sec = _lanzar_consultas_sec(ticker) if sec else None
-    info = _info_mercado(ticker, tk_obj, obtener_info)
+    pendientes_sec = _lanzar_consultas_sec(ticker) if sec and not solo_niveles else None
+    if solo_niveles:
+        sec = backtest = valor_justo = False
+    info = {} if solo_niveles else _info_mercado(ticker, tk_obj, obtener_info)
+    pend_val = {} if solo_niveles else _lanzar_valoracion(ticker, tk_obj, df, info, valor_justo, modo)
     try:
-        res["earnings"] = verificar_proximidad_earnings(tk_obj)
+        res["earnings"] = None if solo_niveles else verificar_proximidad_earnings(tk_obj)
     except Exception as e:  # noqa: BLE001
         err("earnings", e)
 
@@ -508,11 +559,10 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
     #    None = la valoracion no se pudo consultar (dato no disponible); 0 = consultada y ninguna ancla cae en la zona.
     n_val = None
     try:
-        from src.levels.valuation_floors import calcular_pisos_valoracion
-        val = calcular_pisos_valoracion(ticker, tk_obj, df, info)
+        val = pend_val["pisos"].result() if pend_val else {"anclas": None}
         res["valoracion"] = {k: v for k, v in val.items() if k != "anclas"}
-        n_val = 0
-        if prim:
+        n_val = None if solo_niveles else 0
+        if prim and not solo_niveles:
             # Se cuenta sobre el cluster AMPLIO (no el nucleo operativo, mas estrecho): asi la confluencia y los
             # scores conservan su calibracion original (pesos_calibrados.json se ajusto con clusters completos).
             lo = prim.get("lo_amplio", prim["lo"]) * 0.98
@@ -525,9 +575,7 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
     # 3b. Entradas del valor justo (15 modelos): se extraen UNA vez; no afectan a zonas ni a scores
     if valor_justo:
         try:
-            from src.levels.fair_value import extraer_entradas
-            kw_vj = {"modo": modo} if modo else {}     # sin ``modo`` el motor decide solo (PORT => nube)
-            res["entradas_valoracion"] = extraer_entradas(ticker, tk_obj, df, info, **kw_vj).to_dict()
+            res["entradas_valoracion"] = pend_val["entradas"].result()
         except Exception as e:  # noqa: BLE001
             err("valor_justo", e)
 
@@ -590,7 +638,7 @@ def analizar_ticker(ticker: str, capital: float, periodo: str = "10y", anios_bac
             # Mismos precios (huella OHLCV) + mismos anios + mismo codigo => mismo resumen: se reutiliza (SQLite local)
             bt, _bt_cache = backtest_cacheado(ticker, anios_backtest, df, _bt)
             res["backtest_resumen"] = bt
-            res["anios_backtest"] = anios_backtest
+            res["anios_backtest"] = anios_backtest = anios_medidos(len(df), anios_backtest)
             res["n_ordenes"], res["n_fills"] = int(bt.get("n_ordenes", 0)), int(bt.get("n_fills", 0))
             res["backtest_alcance"] = alcance_backtest(anios_backtest)
             aviso = aviso_muestra_pequena(res["n_fills"])
@@ -713,7 +761,7 @@ def analizar_con_historial(ticker: str, capital: float, kw: dict, almacen=None) 
     el analisis. En la ficha del CLI solo va el valor justo del motor propio (el modo InvestingPro lo calcula la app)."""
     from src.reporting import cache_resultados as cr
     from src.reporting import historial as hi
-    params = cr.parametros_analisis(kw.get("periodo", "10y"), kw.get("anios_backtest", 5), kw.get("backtest", True),
+    params = cr.parametros_analisis(kw.get("periodo", "10y"), kw.get("anios_backtest", ANIOS_BACKTEST), kw.get("backtest", True),
                                     kw.get("sec", True), True)
     try:
         alm = almacen or hi.almacen_por_defecto()

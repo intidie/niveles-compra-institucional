@@ -138,7 +138,7 @@ TOLERANCIA_VALORACION = (0.98, 1.02)  # igual que main.analizar_ticker (anclas d
 BG_PAGINA = "#0d1117"      # body / area principal
 BG_PAPEL = "#0d1117"       # fondo opaco de los graficos ECharts (el area de trazado usa BG_PANEL)
 BG_PANEL = "#131722"       # area de trazado de los graficos
-BG_DRAWER = "#10141c"      # panel lateral
+BG_DRAWER = "#10141c"      # cabecera y lista lateral
 BG_TARJETA = "#161b22"     # tarjetas, expansiones, cabeceras de tabla
 BG_POPUP = "#1f2735"       # menus y tooltips (Quasar y ECharts)
 BG_ETIQUETA = "rgba(13,17,23,0.82)"   # fondo de las etiquetas de bandas/lineas sobre el grafico
@@ -222,6 +222,9 @@ html,body,body.body--dark,.q-layout,.q-page-container,.q-page{background:$BG_PAG
 .modelo-sec .q-expansion-item__container>.q-item{color:$TXT;font-weight:600}
 .modelo-sec .q-item__section--side>.q-icon{color:$ACENTO_TXT}
 .nicegui-markdown,.nicegui-markdown p,.nicegui-markdown li{color:$TXT;line-height:1.55}
+.nicegui-markdown h1{font-size:1.25rem;line-height:1.4;font-weight:600;margin:14px 0 6px}
+.nicegui-markdown h2{font-size:1.12rem;line-height:1.4;font-weight:600;margin:12px 0 6px}
+.nicegui-markdown h3,.nicegui-markdown h4{font-size:1rem;line-height:1.4;font-weight:600;margin:10px 0 4px}
 .nicegui-markdown strong{color:$BLANCO}
 .nicegui-markdown a{color:$ACENTO_TXT}
 .nicegui-markdown code{background:$BG_PAGINA;color:$ACENTO_TXT;padding:1px 4px;border-radius:3px}
@@ -276,6 +279,63 @@ html,body,body.body--dark,.q-layout,.q-page-container,.q-page{background:$BG_PAG
 .nota-validacion{border-left:4px solid $AVISO_TXT;background:$BG_PAGINA;padding:6px 10px;border-radius:0 4px 4px 0}
 .vj-chip{display:inline-block;padding:1px 10px;border-radius:10px;font-size:12px;font-weight:600;color:$ACENTO_TXT;
   border:1px solid $ACENTO_TXT;background:$BG_PAGINA;cursor:help}
+/* ---- estructura de la app: cabecera fija, lista lateral, resumen, grafico + plan */
+.q-btn,.q-tab{text-transform:none;letter-spacing:0}
+.q-btn{border-radius:8px}
+.body--dark .q-card{border-radius:10px}
+.btn-claro{color:$TXT !important}
+.q-btn__content{flex-wrap:nowrap;white-space:nowrap}
+.num,.q-table td{font-variant-numeric:tabular-nums}
+.cabecera{background:$BG_DRAWER !important;border-bottom:1px solid $BORDE;height:56px;padding:0 14px;gap:10px;flex-wrap:nowrap}
+.cabecera .q-tab{min-height:56px;padding:0 14px}
+.marca{font-size:15px;font-weight:700;white-space:nowrap;letter-spacing:-.01em}
+.barra-carga{position:absolute;left:0;right:0;bottom:-3px}
+.nicegui-content{padding:14px 18px}
+.q-tab-panel{padding:0}
+.lat-titulo{font-size:12px;font-weight:600;color:$MUTED}
+.lat-fila{display:grid;grid-template-columns:4px minmax(0,1fr) auto;column-gap:10px;padding:7px 10px 7px 6px;border-radius:8px;
+  cursor:pointer;align-items:center;width:100%}
+.lat-fila:hover,.lat-fila:focus-visible{background:$HOVER_FILA}
+.lat-fila.activa{background:$ACTIVO_ITEM}
+.lat-etapa{width:4px;height:30px;border-radius:2px;grid-row:1 / span 2;background:$BORDE}
+.lat-etapa.etapa-1{background:$ETAPA_1_BG}.lat-etapa.etapa-2{background:$OK_TXT}
+.lat-etapa.etapa-3{background:$ETAPA_3_BG}.lat-etapa.etapa-4{background:$ERROR_TXT}
+.lat-tk{font-weight:700;font-size:14px;line-height:1.25}
+.lat-px{font-size:13px;text-align:right;line-height:1.25}
+.lat-sub{font-size:12px;color:$MUTED;line-height:1.3;white-space:nowrap}
+.lat-sub.cerca{color:$AVISO_TXT;font-weight:600}
+.titulo-tk{font-size:22px;font-weight:700;line-height:1}
+.titulo-px{font-size:22px;font-weight:400;line-height:1}
+.an-caja{container-type:inline-size;width:100%}
+.heroe{display:grid;grid-template-columns:1.25fr 1fr 1fr 1fr;gap:10px;width:100%}
+.heroe>.q-card{padding:10px 14px;gap:2px}
+.heroe-et{font-size:12px;color:$MUTED;line-height:1.35}
+.heroe-val{font-size:21px;font-weight:700;line-height:1.3;white-space:nowrap}
+.heroe-sub{font-size:12.5px;color:$MUTED;line-height:1.35}
+.graf-plan{display:grid;grid-template-columns:minmax(0,1fr) 288px;gap:10px;width:100%;align-items:stretch}
+.graf-alto{height:calc(100vh - 296px);min-height:430px}
+.plan{display:flex;flex-direction:column;gap:8px;min-width:0;overflow-y:auto;padding-right:2px}
+.plan-nivel{width:100%;border:1px solid $BORDE;border-left:4px solid $MUTED;border-radius:8px;background:$BG_TARJETA;padding:8px 10px;
+  cursor:pointer}
+.plan-nivel:hover,.plan-nivel:focus-visible{background:$BG_POPUP}
+.plan-nivel.sel{background:$BG_POPUP;border-color:$ACENTO_TXT}
+.plan-nivel.n1{border-left-color:$NIVEL_1}.plan-nivel.n2{border-left-color:$NIVEL_2}
+.plan-nivel.n3{border-left-color:$NIVEL_3}.plan-nivel.n4{border-left-color:$NIVEL_4}
+.plan-rango{font-weight:700;font-size:15px;line-height:1.3}
+.plan-dist{font-size:13px;font-weight:600;white-space:nowrap}
+.plan-sub{font-size:12px;color:$MUTED;line-height:1.4}
+.nota-breve{font-size:12.5px;color:$MUTED;cursor:pointer}
+.nota-breve:hover,.nota-breve:focus-visible{color:$TXT;text-decoration:underline}
+.rango-graf{background:$BG_TARJETA;border:1px solid $BORDE;border-radius:8px}
+.rango-graf .q-btn{padding:2px 11px;color:$MUTED}
+.rango-graf .q-btn.bg-primary{color:$BLANCO}
+.lista-wl{display:grid !important;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:4px 14px;width:100%}
+.menu-panel{padding:12px 14px;min-width:290px;display:flex;flex-direction:column;gap:6px}
+.vacio{width:100%;min-height:55vh;display:flex;flex-direction:column;align-items:center;justify-content:center;gap:14px;
+  text-align:center}
+@container (max-width: 940px){.graf-plan{grid-template-columns:minmax(0,1fr)}.heroe{grid-template-columns:1fr 1fr}
+  .graf-alto{height:62vh}}
+@container (max-width: 460px){.heroe{grid-template-columns:minmax(0,1fr)}}
 @container (max-width: 980px){.vj-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
   .vj-desglose{flex-direction:column}.vj-desglose>*{width:100%}}
 @container (max-width: 560px){.vj-kpis{grid-template-columns:minmax(0,1fr)}
@@ -285,7 +345,7 @@ html,body,body.body--dark,.q-layout,.q-page-container,.q-page{background:$BG_PAG
 
 def css_tema() -> str:
     """CSS inyectado: fondo del body y popups de Quasar (.q-menu, .q-tooltip, .q-dialog, .q-notification), todo desde PALETA."""
-    return _CSS_TEMA.substitute(PALETA)
+    return _CSS_TEMA.substitute(PALETA, **{f"NIVEL_{k}": c for k, c in COLORES_NIVEL.items()})
 
 
 HEAD_TEMA = '<meta name="color-scheme" content="dark"><meta name="theme-color" content="%s">' % BG_PAGINA
@@ -307,16 +367,16 @@ TOGGLES: dict[str, dict[str, Any]] = {
                    "ayuda": "Precios de valoración (P/E, EV/FCF, DCF): líneas doradas que cuentan como una familia extra "
                             "donde caen dentro de una zona."},
 }
-# Ayuda contextual del panel lateral (tooltips legibles en oscuro; ver .q-tooltip en css_tema)
+# Ayuda contextual de los controles (tooltips legibles en oscuro; ver .q-tooltip en css_tema)
 AYUDAS: dict[str, str] = {
-    "ticker": "Símbolo bursátil (NVDA, BRK-B). El menú sugiere tu watchlist; también puedes escribir otro.",
+    "ticker": "Escribe un símbolo (NVDA, BRK-B) y pulsa Enter: si no tiene un cálculo guardado, se analiza solo. Atajo: tecla /",
     "capital": "Dinero POR TICKER a repartir entre sus mejores zonas (máximo 3). En Watchlist cada activo recibe el "
                "capital completo; no se reparte entre tickers. Cambiarlo no recalcula nada.",
     **{k: t["ayuda"] + AYUDA_TOGGLE_SUFIJO for k, t in TOGGLES.items()},
     "backtest": "Simula órdenes límite de los últimos años para medir Fill rate, Bounce y MAE. Es lento; sin él esas "
-                "columnas salen n/d. Requiere Recalcular.",
+                "columnas salen n/d. Se aplica al pulsar Analizar.",
     "sec": "Consulta SEC EDGAR (Form 4 y 13F) y STOCK Act. Sin esto no hay marcadores de insiders ni 13F y la "
-           "cobertura de la Confiabilidad baja. Requiere Recalcular.",
+           "cobertura de la Confiabilidad baja. Se aplica al pulsar Analizar.",
     "valor_justo": "Dibuja en el gráfico de Análisis una línea con el valor justo consolidado de los modelos activos "
                    "(pestaña Valor Justo). Activado por defecto. Es una estimación con supuestos, no un precio objetivo.",
     "valor_justo_hist": "Línea azul escalonada con el valor justo a lo largo del tiempo (método activo de la pestaña Valor "
@@ -569,13 +629,16 @@ def contrastes_h4b(v: dict | None) -> list[tuple[int, float]]:
     return sorted(out)
 
 
+NOTA_BREVE_SIN_DATOS = "Las zonas y el régimen son contexto descriptivo, no una señal de compra."
+
+
 def nota_validacion_regimen(v: dict | None = None) -> dict:
     """Nota SIEMPRE visible bajo el bloque confluente, leida del JSON: ``texto`` (veredictos) y ``h4b`` (orden limite vs
     comprar al cierre por intencion de operar). Sin JSON: un texto que lo dice."""
     v = cargar_validacion_regimen() if v is None else v
     if not v:
         return {"texto": "Validación del régimen no disponible (falta src/validation/resultados_regimen.json): trátalo "
-                         "como contexto descriptivo.", "h4b": "", "veredictos": {}}
+                         "como contexto descriptivo.", "h4b": "", "veredictos": {}, "breve": NOTA_BREVE_SIN_DATOS}
     ver = veredictos_regimen(v)
     periodo = _periodo_oos(v)
     soportadas = [h for h, x in ver.items() if x.startswith("soportada")]
@@ -590,15 +653,18 @@ def nota_validacion_regimen(v: dict | None = None) -> dict:
         texto = (f"Validación fuera de muestra {periodo}: " + "; ".join(f"{h}: {x}" for h, x in ver.items())
                  + " (ver Modelo › Régimen).")
     h4 = contrastes_h4b(v)
-    h4b = ""
+    h4b, breve = "", NOTA_BREVE_SIN_DATOS
     if h4:
         cifras = ", ".join(f"{d * 100:+.1f} % a {h} ruedas".replace(".", ",") for h, d in h4)
         if all(d < 0 for _h, d in h4):
             h4b = ("Por intención de operar, la orden límite en la zona rindió MENOS que comprar al cierre el mismo día "
                    f"({cifras}; fuera de muestra, en fechas que Weinstein permitía).")
+            hz, d = h4[-1]
+            breve = ("Contexto, no señal: fuera de muestra, esperar en la zona rindió menos que comprar al cierre el mismo día "
+                     f"({f'{d * 100:+.1f}'.replace('.', ',')} % a {hz} ruedas).")
         else:
             h4b = f"Orden límite en la zona frente a comprar al cierre, por intención de operar: {cifras} (fuera de muestra)."
-    return {"texto": texto, "h4b": h4b, "veredictos": ver}
+    return {"texto": texto, "h4b": h4b, "veredictos": ver, "breve": breve}
 
 
 def resumen_regimen(reg: dict | None) -> dict:
@@ -672,6 +738,54 @@ def pilares_confluentes(res: dict | None, zonas: list[dict] | None, vj_agg: dict
         partes.append("sin zona bajo el precio")
     partes.append(val["texto"].replace(f" ${fair:,.2f}", "") if val else "valor justo sin calcular")
     return {"regimen": rr, "nivel": nivel, "valoracion": val, "lectura": " · ".join(partes)}
+
+
+FAMILIA_CORTA = {"volumen": "Volumen", "avwap": "AVWAP", "ob": "Order Block", "swing": "Mínimo macro",
+                 "logreg": "Tendencia larga", "valoracion": "Valoración"}
+CERCA_PCT = 3.0     # a menos de este % por encima de su nivel, la accion se resalta en la lista lateral
+
+
+def fila_lateral(ticker: str, resumen: dict | None) -> dict:
+    """Datos de un ticker en la lista lateral a partir de su ultimo resumen guardado (sin red ni calculos): precio, nivel mas
+    cercano bajo el precio y su distancia, potencial frente al valor justo y etapa. Sin resumen: ``calculado`` False."""
+    if not resumen:
+        return {"ticker": ticker, "calculado": False, "precio": None, "nivel": None, "dist": None, "upside": None,
+                "etapa": None, "cerca": False, "fecha": ""}
+    px = _num(resumen.get("precio"))
+    z = zona_mas_cercana_bajo_precio(resumen.get("zonas"), px)
+    dist = dist_a_r_sup_pct(float(z["r_sup"]), px) if z and px else None
+    orden = ("upside_ip_pct", "upside_propio_pct") if VJ_METODO_DEFECTO == "ip" else ("upside_propio_pct", "upside_ip_pct")
+    up = next((x for x in (_num(resumen.get(k)) for k in orden) if x is not None), None)
+    return {"ticker": ticker, "calculado": True, "precio": px, "nivel": int(z["nivel"]) if z else None, "dist": dist,
+            "upside": up, "etapa": (resumen.get("regimen") or {}).get("etapa"),
+            "cerca": dist is not None and dist >= -CERCA_PCT, "fecha": hist.fecha_legible(resumen.get("calculado_en"))}
+
+
+def ordenar_por_cercania(filas: list[dict]) -> list[dict]:
+    """La mas cercana a su nivel de compra primero; sin nivel o sin calcular, al final (orden estable)."""
+    return sorted(filas, key=lambda f: float("inf") if f["dist"] is None else -f["dist"])
+
+
+def tarjetas_plan(zonas: list[dict], precio: float | None) -> list[dict]:
+    """Plan de compra: una tarjeta por zona, de la mas cercana al precio a la mas lejana."""
+    out = []
+    for z in zonas:
+        out.append({"id": int(z.get("nivel", len(out) + 1)), "r_inf": float(z["r_inf"]), "r_sup": float(z["r_sup"]),
+                    "dist": distancia_zona(z, precio), "capital": float(z.get("capital_asignado", 0.0)),
+                    "acciones": float(z.get("acciones", 0.0)),
+                    "familias": [FAMILIA_CORTA.get(f, f) for f in z.get("familias", [])]})
+    return sorted(out, key=lambda t: -t["r_sup"])
+
+
+def frase_backtest(res: dict | None) -> str:
+    """Una linea con lo que hizo el rango primario en el pasado, o "" sin backtest."""
+    a = metricas_auditoria((res or {}).get("backtest_resumen"))
+    if a["fill_rate"] is None:
+        return ""
+    t = f"En los últimos {(res or {}).get('anios_backtest') or 'n/d'} años, el nivel principal se alcanzó el {a['fill_rate']:.0f} % de las veces antes de 3 meses"
+    if a["bounce"] is not None:
+        t += f"; de ellas, el {a['bounce']:.0f} % rebotó un 5 % en un mes"
+    return t + "."
 
 
 def filas_ranking(resultados: list[dict]) -> tuple[list[dict], list[str]]:
@@ -901,7 +1015,7 @@ def bandas_zonas(zonas: list[dict] | None, precio: float, nivel_seleccionado: in
             continue
         nivel = int(z.get("nivel", 1))
         out.append({"nivel": nivel, "lo": round(lo, 4), "hi": round(hi, 4), "sel": nivel_seleccionado == nivel,
-                    "etiqueta": etiqueta_zona(z, precio)})
+                    "etiqueta": etiqueta_zona(z, precio), "corta": f"N{nivel}  ${lo:,.2f} – ${hi:,.2f}"})
     return out
 
 
@@ -946,7 +1060,8 @@ def bandas_superadas(superadas: list[dict] | None, precio: float, id_seleccionad
             continue
         nivel = int(z.get("nivel", 1))
         out.append({"nivel": nivel, "lo": round(lo, 4), "hi": round(hi, 4), "superada": True,
-                    "sel": id_seleccionado == ID_FILA_SUPERADA + nivel, "etiqueta": etiqueta_superada(z, precio)})
+                    "sel": id_seleccionado == ID_FILA_SUPERADA + nivel, "etiqueta": etiqueta_superada(z, precio),
+                    "corta": f"S{nivel} superado"})
     return out
 
 
@@ -2374,6 +2489,42 @@ def limitar_tickers_escaneo(tickers: list[str], nube: bool | None = None) -> tup
     return list(tickers[:MAX_TICKERS_ESCANEO_NUBE]), len(tickers) - MAX_TICKERS_ESCANEO_NUBE
 
 
+INACTIVIDAD_CALCULO_S = 180.0   # sin analisis durante este tiempo, se cierra el proceso de calculo (~300-400 MB)
+
+
+class ProcesoCalculo:
+    """``run.cpu_bound`` que devuelve la memoria: el proceso hijo se cierra tras un rato sin uso y se crea otro al hacer
+    falta (~2-3 s de importaciones). Nunca se cierra con un calculo en curso."""
+
+    def __init__(self, espera_s: float = INACTIVIDAD_CALCULO_S) -> None:
+        self.espera_s = espera_s
+        self.en_uso = 0
+        self._turno = 0
+
+    async def ejecutar(self, fn, *args, **kw):
+        from nicegui import run
+        self.en_uso += 1
+        self._turno += 1
+        try:
+            return await run.cpu_bound(fn, *args, **kw)
+        finally:
+            self.en_uso -= 1
+            asyncio.get_running_loop().call_later(self.espera_s, self.cerrar_si_inactivo, self._turno)
+
+    def cerrar_si_inactivo(self, turno: int | None = None) -> bool:
+        """Cierra el pool si nadie lo usa (y, con ``turno``, si no hubo otro calculo desde entonces). True si lo cerro."""
+        from nicegui import run
+        viejo = run.process_pool
+        if self.en_uso or (turno is not None and turno != self._turno) or not getattr(viejo, "_processes", None):
+            return False
+        run.process_pool = run._create_process_pool()   # vacio: no arranca procesos hasta el proximo calculo
+        viejo.shutdown(wait=False)
+        return True
+
+
+CALCULO = ProcesoCalculo()
+
+
 async def calcular_ticker(ticker: str, capital: float, backtest: bool = True, sec: bool = True,
                           valor_justo: bool = True) -> dict:
     """Corre ``main.analizar_ticker`` fuera del hilo de eventos (proceso aparte; hilo si el pool no existe).
@@ -2387,17 +2538,23 @@ async def calcular_ticker(ticker: str, capital: float, backtest: bool = True, se
         kw["valor_justo"] = False
     if userdata.en_nube():
         return await asyncio.to_thread(nucleo.analizar_ticker, ticker, capital, **kw)
-    from nicegui import run
     try:
-        return await run.cpu_bound(nucleo.analizar_ticker, ticker, capital, **kw)
+        return await CALCULO.ejecutar(nucleo.analizar_ticker, ticker, capital, **kw)
     except (RuntimeError, BrokenProcessPool, PicklingError, OSError):
         return await asyncio.to_thread(nucleo.analizar_ticker, ticker, capital, **kw)
+
+
+VISTA_PREVIA = True           # ticker nuevo en local: primero los niveles y despues valor justo, SEC y backtest
+async def calcular_niveles(ticker: str, capital: float) -> dict:
+    """Vista previa de un ticker nuevo: precios, niveles y regimen en ~2 s (``main.analizar_ticker(solo_niveles=True)``)."""
+    return await CALCULO.ejecutar(nucleo.analizar_ticker, ticker, capital, periodo=periodo_consulta(), verbose=False,
+                                  solo_niveles=True)
 
 
 VJ_LINEA_POR_DEFECTO = True   # "Mostrar Valor Justo" arranca ACTIVADO (local y nube)
 AVISO_CALCULO_RAPIDO = ("Cálculo rápido de valor justo: NO se ejecutó el backtest ni se consultó SEC (Form 4 / 13F / "
                         "STOCK Act); Bounce, Fill rate, MAE, marcadores de insiders/13F y parte de la Confiabilidad no "
-                        "están disponibles. Pulsa «Recalcular» para el análisis completo.")
+                        "están disponibles. Pulsa «Analizar» para el análisis completo.")
 
 
 async def calcular_valor_justo_rapido(ticker: str, capital: float) -> dict:
@@ -2411,7 +2568,7 @@ async def calcular_valor_justo_rapido(ticker: str, capital: float) -> dict:
 def fusionar_valor_justo_rapido(previo: dict | None, rapido: dict) -> dict:
     """Resultado a guardar en CACHE tras el calculo rapido, SIN pisar un analisis mas completo.
 
-    - Si ya hay un resultado con precio para el ticker (Recalcular con o sin backtest, o un escaneo): se conserva entero
+    - Si ya hay un resultado con precio para el ticker (Analizar con o sin backtest, o un escaneo): se conserva entero
       (zonas, backtest, SEC, avisos) y solo se le anaden las ``entradas_valoracion`` nuevas (dict nuevo: la Vista detecta
       el cambio por identidad).
     - Si no hay: se guarda el rapido con ``AVISO_CALCULO_RAPIDO`` en sus avisos (visible en Analisis) y
@@ -2459,7 +2616,7 @@ class CacheLRU(OrderedDict):
 
 
 # --- Resultados persistidos e historial por ticker (src/reporting/historial.py; sin red ni NiceGUI) --------------------
-ANIOS_BACKTEST_UI = 5   # main.analizar_ticker(anios_backtest=5) por defecto: parte de los parametros guardados
+ANIOS_BACKTEST_UI = nucleo.ANIOS_BACKTEST   # el valor por defecto de main.analizar_ticker: parte de los parametros guardados
 
 
 def parametros_ui(backtest: bool = True, sec: bool = True, valor_justo: bool = True) -> dict:
@@ -2812,7 +2969,7 @@ def _seccion_logica(p: dict[str, Any]) -> dict:
         {"lista": [
             "**Precios, volumen y calendario de earnings: yfinance** (librería no oficial que consulta Yahoo Finance). "
             "Aporta el historial ajustado por dividendos y splits y el calendario de resultados. Se descarga cada vez que "
-            "pulsas Recalcular; esta app guarda en memoria el último resultado de cada ticker hasta que la cierras. "
+            "pulsas Analizar; esta app guarda en memoria el último resultado de cada ticker hasta que la cierras. "
             "Si falla (sin red o ticker inexistente), no hay análisis de ese ticker y se muestra el error. Los "
             "ajustes por dividendo usan información posterior: una distorsión pequeña.",
             "**SEC EDGAR, vía la librería `edgartools`:** es la fuente primaria. Se usa para tres cosas (siguientes puntos), y su manejo de fallos es común:",
@@ -2893,7 +3050,7 @@ def _seccion_logica(p: dict[str, Any]) -> dict:
         f"{p['vp_anios']} años de volumen). Si el sector pasa de un ciclo a otro (de auge a recesión, o por un cambio "
         "tecnológico), esas zonas pueden dejar de ser relevantes: el precio las perfora y no rebota. El modelo "
         "no tiene ninguna lógica específica de sector ni de ciclo; no sabe en qué fase está la industria. Las zonas se "
-        "recalculan al pulsar Recalcular y el backtest mide solo el pasado, que puede no repetirse.",
+        "recalculan al pulsar Analizar y el backtest mide solo el pasado, que puede no repetirse.",
 
         "### 6. Limitaciones, en corto",
         {"lista": [
@@ -3406,10 +3563,14 @@ def contenido_modelo() -> list[dict]:
             "el valor de la SMA de ese día."]}]})
 
     # 4 ---------------------------------------------------------------------------------------------------
-    secciones.append({"id": "panel", "titulo": "5. El panel lateral explicado", "icono": "tune",
+    secciones.append({"id": "panel", "titulo": "5. Los controles explicados", "icono": "tune",
                       "abierta": False, "parrafos": [
-        f"**Ticker:** el símbolo de la acción (por ejemplo NVDA o BRK-B). El menú sugiere los de tu watchlist personalizada y "
-        f"también puedes escribir otro.",
+        "**Dónde está cada cosa:** arriba, el buscador y el botón Analizar; a la izquierda, tu lista con la distancia de cada "
+        "acción a su próximo nivel; sobre el gráfico, el periodo y el botón **Capas** (familias de niveles, valor justo, "
+        "régimen y niveles superados); a la derecha del gráfico, el plan de compra; y en el **engranaje**, el capital, el "
+        "backtest, la SEC y el espacio en disco. Atajos: **/** busca, **A** analiza y **1 a 5** cambian de pestaña.",
+        f"**Ticker:** el símbolo de la acción (por ejemplo NVDA o BRK-B). El buscador sugiere los de tu watchlist personalizada "
+        f"y también puedes escribir otro.",
         f"**Capital USD:** el dinero que quieres repartir **por ticker**. Solo reciben capital las {p['max_tramos']} "
         f"mejores zonas, repartido en proporción a su número de familias, y cada tramo se compra con una orden límite "
         f"en el techo de la zona (r_sup). **En la pestaña Watchlist (y en `--watchlist`) cada ticker recibe el capital "
@@ -3432,13 +3593,13 @@ def contenido_modelo() -> list[dict]:
         "**¿Qué pasa al apagar una familia?** Deja de contarse y de dibujarse. Una zona que solo tenía esa familia "
         "desaparece; una zona con varias pierde una (por ejemplo pasa de 3 a 2), las zonas se reordenan y renumeran "
         "(N1, N2...) y el capital se reparte otra vez. **Los límites de la zona no se recalculan:** siguen siendo los del "
-        "grupo completo de anclas. Por eso no hace falta pulsar Recalcular.",
+        "grupo completo de anclas. Por eso no hace falta pulsar Analizar.",
         "**Backtest (lento)** y **SEC: Form 4 / 13F:** deciden qué datos se piden al calcular. Sin backtest, Bounce, Fill "
         "y MAE salen n/d y la confiabilidad pierde los componentes Backtest y Absorción (ambos salen del backtest). "
         "Sin SEC no hay marcadores de insiders ni 13F, y la confiabilidad pierde los componentes de respaldo y STOCK "
         "Act. Los componentes que faltan se excluyen y el resto se reescala (ver «cobertura»). Sus cambios solo se "
-        "aplican al pulsar Recalcular.",
-        {"tabla": {"columnas": ["Botón Recalcular", "¿Cuándo?"],
+        "aplican al pulsar Analizar.",
+        {"tabla": {"columnas": ["Botón Analizar", "¿Cuándo?"],
                    "filas": [["Necesario", "La primera vez que analizas un ticker; al cambiar los interruptores "
                                            "Backtest o SEC; o para traer datos más recientes."],
                              ["No necesario", "Al cambiar el capital, al encender o apagar familias (DCF / P/E "
@@ -3602,7 +3763,7 @@ def contenido_modelo() -> list[dict]:
         "**Qué calcula el escaneo:** el botón Escanear corre el análisis completo SOLO de los tickers de tu lista "
         "(los marcados) y los ordena por Score de ranking. No calcula ningún otro activo. El backtest es opcional "
         "porque lo hace mucho más lento (y en la nube viene desactivado).",
-        "**Capital:** el capital del panel lateral es POR TICKER; no se reparte entre los activos de la lista.",
+        "**Capital:** el capital de los ajustes (engranaje) es POR TICKER; no se reparte entre los activos de la lista.",
         "**Dónde se guarda:** en un archivo de tu equipo (carpeta de datos de la aplicación), no en el repositorio. En "
         "un servidor en la nube (por ejemplo Render, plan gratuito) el disco es efímero: la lista personalizada no "
         "persiste entre reinicios."]})
@@ -3691,7 +3852,7 @@ def _slot(expr: str) -> str:
 TEXTO_WATCHLIST_INTRO = (
     "Tu watchlist es la lista de acciones que sigues. Añade las que te interesan (aquí o con la estrella en Análisis).",
     "El botón Escanear calcula SOLO las de tu lista (las marcadas) y las ordena por puntaje; no toca ninguna otra.",
-    "Cada ticker recibe el capital completo del panel lateral. La lista se guarda en tu equipo (en la nube no persiste).",
+    "Cada ticker recibe el capital completo de los ajustes. La lista se guarda en tu equipo (en la nube no persiste).",
 )
 
 
@@ -3703,6 +3864,17 @@ def _cabecera_con_ayuda(texto: str) -> str:
 # Celda de cobertura del ranking: porcentaje y, si hay componentes excluidos, un tooltip "Sin dato: ...".
 _PLANTILLA_COBERTURA = ("<q-td :props=\"props\">{{ props.value == null ? 'n/d' : props.value.toFixed(0) + '%' }}"
                         "<q-tooltip v-if=\"props.row.sin_dato\">Sin dato: {{ props.row.sin_dato }}</q-tooltip></q-td>")
+
+
+COLUMNAS_AVANZADAS_WL = ("confluencia", "confiabilidad", "cobertura", "rs")
+COBERTURA_PROVISIONAL = 0.5     # con menos peso con dato que esto, la solidez se marca como provisional
+PESTANAS = ("analisis", "valor_justo", "watchlist", "historial", "modelo")   # mismo orden que las teclas 1 a 5
+RANGOS_GRAFICO = {126: "6 m", 252: "1 a", 756: "3 a", 1260: "5 a", 0: "Todo"}   # barras diarias visibles
+RANGO_DEFECTO = 756      # 3 anios: los niveles se leen sin zoom (el JS usa el mismo valor inicial)
+
+
+def _pct_corto(v: float | None) -> str:
+    return "n/d" if v is None else f"{v:+.1f} %".replace(".", ",").replace("-", "−")
 
 
 class Vista:
@@ -3767,12 +3939,25 @@ class Vista:
         self._hist_auto: set[tuple] = set()         # (ticker, calculado_en) ya recalculados automaticamente
         self._hist_firma: tuple | None = None       # lista de historial pintada (evita repintar si no cambia)
         self.hist_lista: list[dict] = []
+        self._hist_pintado: tuple | None = None     # fichas ya pintadas en la pestana Historial (se pinta al abrirla)
+        self._lat_firma: tuple | None = None        # lista lateral ya pintada
+        self.orden_cercania = False                 # lista lateral: orden propio o por cercania al nivel
+        self.calculando: str | None = None          # ticker del analisis en curso
+        self.intento_auto: set[str] = set()         # tickers sin calculo ya analizados al elegirlos (una vez por pagina)
 
     # ---- construccion
     def _ayuda(self, clave: str) -> None:
         """Icono de ayuda (info) con tooltip corto legible en oscuro."""
         ic = self.ui.icon("info", size="xs").classes("ayuda-icono").props(f"data-ayuda={clave} tabindex=0")
         ic.tooltip(AYUDAS[clave])
+
+    def _interruptor(self, texto: str, clave: str, valor: bool, on_change=None, props: str = "", sangria: bool = False):
+        """Interruptor con su ayuda al lado (menus Capas y Ajustes)."""
+        with self.ui.row().classes("w-full items-center no-wrap justify-between gap-3") \
+                .style("padding-left: 16px" if sangria else ""):
+            sw = self.ui.switch(texto, value=valor, on_change=on_change).props("dense " + props)
+            self._ayuda(clave)
+        return sw
 
     def construir(self) -> None:
         ui = self.ui
@@ -3781,55 +3966,53 @@ class Vista:
         ui.add_head_html(HEAD_TEMA)
         ui.add_head_html("".join(f'<script src="{u}"></script>' for u in SCRIPTS_GRAFICO))  # LW local: sin CDN
         ui.add_css(css_tema())
-        self.barra = ui.linear_progress(show_value=False).props("indeterminate color=amber").classes("w-full")
-        self.barra.visible = False
-        with ui.left_drawer(fixed=True, bordered=True).props("width=300").classes("gap-2"):
-            ui.label("Niveles institucionales").classes("text-h6")
-            with ui.row().classes("w-full items-center no-wrap gap-1"):
-                self.sel_ticker = ui.select(
-                    self.watchlist, value=self.ticker, label="Ticker", with_input=True, new_value_mode="add-unique", clearable=True,
-                    on_change=lambda e: self._ticker_cambiado(e.value)).classes("grow")
-                self._ayuda("ticker")
-            with ui.row().classes("w-full items-center no-wrap gap-1"):
-                self.capital = ui.number("Capital USD", value=1000, min=0, format="%.2f", prefix="$",
-                                         validation={"Debe ser > 0": validar_capital},
-                                         on_change=lambda e: self.refrescar()).classes("grow")
-                self._ayuda("capital")
-            ui.separator()
-            ui.label("Familias de niveles").classes("text-caption txt-muted")
-            for clave, t in TOGGLES.items():
-                with ui.row().classes("w-full items-center no-wrap justify-between"):
-                    ui.switch(t["label"], value=True, on_change=lambda e, k=clave: self._toggle(k, e.value))
-                    self._ayuda(clave)
-            ui.separator()
-            with ui.row().classes("w-full items-center no-wrap justify-between"):
-                # Activado por defecto (local y nube): la linea del Escenario Medio se ve en cuanto hay entradas
-                self.sw_vj = ui.switch("Mostrar Valor Justo", value=VJ_LINEA_POR_DEFECTO,
-                                       on_change=lambda e: self._toggle_vj(e.value))
-                self._ayuda("valor_justo")
-            with ui.row().classes("w-full items-center no-wrap justify-between").style("padding-left: 14px"):
-                self.sw_vj_hist = ui.switch("Valor justo histórico", value=True,
-                                            on_change=lambda e: self.refrescar(solo_figura=True))
-                self._ayuda("valor_justo_hist")
-            with ui.row().classes("w-full items-center no-wrap justify-between"):
-                self.sw_reg = ui.switch("Mostrar régimen", value=True, on_change=lambda e: self.refrescar(solo_figura=True))
-                self._ayuda("regimen")
-            with ui.row().classes("w-full items-center no-wrap justify-between"):
-                self.sw_sup = ui.switch("Mostrar niveles superados", value=MOSTRAR_SUPERADOS_POR_DEFECTO,
-                                        on_change=lambda e: self.refrescar()).props("data-sw=superados")
-                self._ayuda("superados")
-            with ui.row().classes("w-full items-center no-wrap justify-between"):
-                self.sw_bt = ui.switch("Backtest (lento)", value=True)
-                self._ayuda("backtest")
-            with ui.row().classes("w-full items-center no-wrap justify-between"):
-                self.sw_sec = ui.switch("SEC: Form 4 / 13F", value=True)
-                self._ayuda("sec")
-            with ui.row().classes("w-full items-center no-wrap gap-1"):
-                self.btn = ui.button("Recalcular", icon="refresh", on_click=self.recalcular).classes("grow")
-                self._ayuda("recalcular")
-            self.btn_espacio = ui.button("Liberar espacio", icon="cleaning_services", on_click=self.abrir_espacio) \
-                .props("flat dense data-accion=liberar-espacio").classes("w-full")
-            self.btn_espacio.tooltip("Cuánto ocupan los cálculos guardados, el historial y las cachés; permite purgar.")
+        # ---- Cabecera fija: buscar -> analizar -> moverse. Lo que se ajusta de vez en cuando vive en el engranaje.
+        with ui.header().classes("cabecera items-center"):
+            ui.button(icon="menu", color=None, on_click=lambda: self.cajon.toggle()) \
+                .classes("btn-claro").props("flat dense round aria-label=\"Mostrar u ocultar tu lista\"")
+            ui.label("Niveles").classes("marca")
+            self.sel_ticker = ui.select(      # copia: "add-unique" anade a la lista de opciones, no a la del usuario
+                list(self.watchlist), value=self.ticker, with_input=True, new_value_mode="add-unique",
+                on_change=lambda e: self._ticker_cambiado(e.value)) \
+                .props("dense outlined options-dense data-ayuda=ticker aria-label=\"Buscar ticker\"").style("width: 150px")
+            with self.sel_ticker:
+                ui.tooltip(AYUDAS["ticker"]).props("delay=1500")
+            self.sel_ticker.on("focus", self._precalentar)
+            self.btn = ui.button("Analizar", icon="bolt", on_click=self.recalcular) \
+                .props("unelevated color=primary data-ayuda=recalcular")
+            self.btn.tooltip(AYUDAS["recalcular"])
+            with ui.tabs().props("dense inline-label no-caps").classes("q-mx-auto") as self.tabs:
+                t_an = ui.tab("analisis", label="Análisis")
+                t_vj = ui.tab("valor_justo", label="Valor Justo")
+                t_wl = ui.tab("watchlist", label="Watchlist")
+                t_hi = ui.tab("historial", label="Historial")
+                t_md = ui.tab("modelo", label="Modelo")
+            with ui.button(icon="settings", color=None).classes("btn-claro").props("flat dense round aria-label=Ajustes data-accion=ajustes"):
+                with ui.menu().props("no-parent-event=false"), ui.element("div").classes("menu-panel"):
+                    ui.label("Ajustes").classes("text-subtitle2")
+                    with ui.row().classes("w-full items-center no-wrap gap-2"):
+                        self.capital = ui.number("Capital por acción (USD)", value=1000, min=0, format="%.2f", prefix="$",
+                                                 validation={"Debe ser > 0": validar_capital},
+                                                 on_change=lambda e: self.refrescar()).props("dense outlined").classes("grow")
+                        self._ayuda("capital")
+                    ui.label("Qué incluye «Analizar»").classes("lat-titulo q-mt-sm")
+                    self.sw_bt = self._interruptor("Backtest", "backtest", True)
+                    self.sw_sec = self._interruptor("SEC: Form 4 / 13F", "sec", True)
+                    ui.separator()
+                    self.btn_espacio = ui.button("Liberar espacio", icon="cleaning_services", on_click=self.abrir_espacio) \
+                        .props("flat dense align=left data-accion=liberar-espacio").classes("w-full")
+                    self.btn_espacio.tooltip("Cuánto ocupan los cálculos guardados, el historial y las cachés; permite purgar.")
+            self.barra = ui.linear_progress(show_value=False, size="3px").props("indeterminate color=amber") \
+                .classes("barra-carga")
+            self.barra.visible = False
+        # ---- Lista lateral: tus acciones, con la distancia de cada una a su proximo nivel (ultimo calculo guardado)
+        with ui.left_drawer(fixed=True, bordered=True).props("width=232").classes("gap-1 q-pa-sm") as self.cajon:
+            with ui.row().classes("w-full items-center no-wrap justify-between q-px-xs"):
+                ui.label("Tu lista").classes("lat-titulo")
+                self.btn_orden = ui.button(icon="sort", color=None, on_click=self._alternar_orden) \
+                    .classes("btn-claro").props("flat dense round size=sm aria-label=\"Ordenar por cercanía al nivel\"")
+                self.btn_orden.tooltip("Ordenar por cercanía al próximo nivel de compra")
+            self.lat = ui.column().classes("w-full gap-0").props("data-lista=lateral")
         with ui.dialog() as self.dlg_espacio, ui.card().classes("p-3 gap-2").style("min-width: 420px") \
                 .props("data-dialogo=espacio"):
             ui.label("Espacio en disco").classes("text-subtitle1")
@@ -3846,90 +4029,150 @@ class Vista:
                           on_click=lambda: self.liberar_espacio("todo")) \
                     .props("outline color=negative data-espacio=todo").tooltip("Incluye fichas PNG y resúmenes.")
             ui.button("Cerrar", on_click=self.dlg_espacio.close).props("flat")
-        self.tabs = ui.tabs().classes("w-full")
-        with self.tabs:
-            t_an = ui.tab("analisis", label="Análisis")
-            t_vj = ui.tab("valor_justo", label="Valor Justo")
-            t_wl = ui.tab("watchlist", label="Watchlist")
-            t_md = ui.tab("modelo", label="Modelo")
         self.tabs.on_value_change(lambda e: self._tab_cambiada(e.value))   # ECharts oculto mide 0 px: resize al mostrarlo
-        with ui.tab_panels(self.tabs, value=t_an).classes("w-full bg-transparent"):
+        with ui.tab_panels(self.tabs, value=t_an, animated=False).classes("w-full bg-transparent"):
             with ui.tab_panel(t_an):
                 self._panel_analisis()
             with ui.tab_panel(t_vj).classes("vj-tarjeta"):   # contenedor de las container queries (responsivo)
                 self._panel_valor_justo()
             with ui.tab_panel(t_wl):
                 self._panel_watchlist()
+            with ui.tab_panel(t_hi):
+                self._panel_historial()
             with ui.tab_panel(t_md):
-                renderizar_modelo(contenido_modelo())
+                self.cont_modelo = ui.column().classes("w-full gap-2").props("data-seccion=modelo")   # se llena al abrirla
+        ui.keyboard(on_key=self._tecla)     # no actua mientras se escribe en un campo
         self.refrescar()
+
+    async def _precalentar(self) -> None:
+        """El usuario va a escribir una accion: arranca ya el proceso de calculo (importaciones, ~2-3 s)."""
+        if not self.ocupado and not userdata.en_nube() and CALCULO.en_uso == 0:
+            try:
+                await CALCULO.ejecutar(nucleo.precalentar)
+            except (RuntimeError, BrokenProcessPool, PicklingError, OSError, asyncio.CancelledError):
+                pass     # es solo un adelanto: el analisis lo arrancara si hace falta
+
+    def _tecla(self, e) -> None:
+        """Atajos: / busca, A analiza y 1 a 5 cambian de pestana."""
+        if not e.action.keydown or e.action.repeat or e.modifiers.ctrl or e.modifiers.alt or e.modifiers.meta:
+            return
+        k = str(e.key.name if hasattr(e.key, "name") else e.key)
+        if k == "/":
+            self.sel_ticker.run_method("focus")
+        elif k in "12345" and len(k) == 1:
+            self.tabs.set_value(PESTANAS[int(k) - 1])
+        elif k.lower() == "a":
+            return self.recalcular()
 
     def _panel_analisis(self) -> None:
         ui = self.ui
-        with ui.row().classes("w-full items-center gap-2"):
-            self.btn_wl = ui.button("Agregar a mi watchlist", icon="star_border", on_click=self.alternar_watchlist) \
-                .props("outline color=amber data-accion=watchlist-toggle")
-            self.btn_wl.tooltip("Guarda este ticker en tu lista personalizada (pestaña Watchlist); en la nube no persiste.")
-            self._actualizar_btn_wl()
-            # Resultado guardado: fecha y hora del calculo mostrado y boton para rehacerlo (historial.py)
-            self.lbl_calculado = ui.label("").classes("text-caption txt-muted").props("data-hist=calculado")
-            self.btn_actualizar = ui.button("Actualizar", icon="update", on_click=self.actualizar) \
-                .props("dense outline size=sm data-accion=actualizar")
-            self.btn_actualizar.tooltip("Rehace el cálculo mostrado (completo o rápido) con datos nuevos. El anterior "
-                                        "queda en el «Historial de análisis».")
-            self.btn_actualizar.visible = False
-        with ui.row().classes("w-full gap-3 items-stretch no-wrap overflow-auto"):
-            self.tarj = {}
-            for clave, titulo in (("precio", "Precio actual"), ("confluencia", "Confluencia"),
-                                  ("confiabilidad", "Confiabilidad inst."), ("promedio", "Precio prom. pond.")):
-                with ui.card().classes("min-w-[150px] p-3"):
-                    ui.label(titulo).classes("text-caption txt-muted")
-                    self.tarj[clave] = ui.label("n/d").classes("text-h6")
-                    if clave == "confiabilidad":
-                        self.tarj_cob = ui.label("").classes("text-caption txt-muted")
-                        self.tarj_cob.tooltip("Cobertura: parte del peso de la Confiabilidad que tenía dato. Los "
-                                              "componentes sin dato se excluyen: no cuentan como 0 ni como neutro.")
-                        self.tarj_excl = ui.label("").classes("text-caption txt-aviso") \
-                            .style("max-width: 210px; white-space: normal")
-            with ui.card().classes("min-w-[220px] p-3 gap-1").props("data-tarjeta=regimen"):
-                ui.label("Régimen (Weinstein · contexto)").classes("text-caption txt-muted")
-                self.reg_chip = ui.label("n/d").classes("etapa-chip etapa-nd").props("data-reg=chip tabindex=0")
-                with self.reg_chip:
-                    self.reg_tip = ui.tooltip("")
-                self.reg_lineas = ui.column().classes("gap-0").props("data-reg=lineas")
-                self.reg_trans = ui.label("").classes("text-caption txt-aviso").style("white-space: normal") \
-                    .props("data-reg=transicion")
-            with ui.card().classes("grow p-3"):
-                ui.label("Avisos").classes("text-caption txt-muted")
-                self.avisos = ui.column().classes("gap-0")
-        # Modelo confluente: 3 pilares DESCRIPTIVOS + nota de validacion leida del JSON (siempre visible)
-        with ui.card().classes("w-full p-3 gap-2").props("data-bloque=confluente"):
-            ui.label("Modelo confluente (descriptivo): régimen · nivel · valoración").classes("text-subtitle2")
-            with ui.row().classes("w-full gap-3 items-stretch"):
-                self.conf_val = {}
-                for clave, titulo in (("regimen", "Régimen"), ("nivel", "Nivel (zona más cercana bajo el precio)"),
-                                      ("valoracion", "Valoración (valor justo Medio)")):
-                    with ui.element("div").classes("pilar grow").style("flex: 1 1 220px").props(f"data-pilar={clave}"):
-                        ui.label(titulo).classes("text-caption txt-muted")
-                        self.conf_val[clave] = ui.label("n/d").classes("text-body2").style("font-weight:600")
-                        if clave == "valoracion":
-                            self.btn_conf_vj = ui.button("Calcular valor justo", icon="calculate",
-                                                         on_click=self.calcular_valor_justo) \
-                                .props("dense outline size=sm data-accion=conf-calcular-vj")
-                            self.btn_conf_vj.visible = False
-            self.conf_lectura = ui.label("").classes("text-body2").props("data-conf=lectura")
-            with ui.element("div").classes("nota-validacion w-full").props("data-conf=nota"):
-                self.conf_nota = ui.label("").classes("text-caption").props("data-conf=validacion")
-                self.conf_h4b = ui.label("").classes("text-caption").style("font-weight:600").props("data-conf=h4b")
-        # Grafico principal: contenedor vacio; static/charts/grafico_analisis.js crea ahi el grafico Lightweight Charts
-        self.grafico = ui.element("div").classes("w-full").style("height: clamp(540px, 78vh, 860px)") \
-            .props("data-grafico=analisis")
-        self.grafico_id = self.grafico.html_id
-        with ui.row().classes("w-full items-center gap-1 no-wrap"):
-            ui.label("Rueda: zoom | arrastrar: mover | arrastrar el eje de precios: escala | doble clic en el eje: autoajuste.") \
-                .classes("text-caption txt-muted")
-            ui.link(ATRIBUCION_LW, URL_TRADINGVIEW, new_tab=True).classes("text-caption").style("margin-left:auto") \
-                .props("data-ng-atribucion=tradingview")
+        self._ctx_tareas = ui.element("div").style("display: none")   # contexto de UI de tareas en segundo plano
+        # Sin calculo del ticker: una sola accion posible, bien visible
+        with ui.element("div").classes("vacio").props("data-estado=vacio") as self.caja_vacia:
+            self.vacio_carga = ui.spinner(size="lg")
+            self.vacio_titulo = ui.label("").classes("text-h6")
+            self.vacio_txt = ui.label("").classes("txt-muted").style("max-width: 460px")
+            self.btn_vacio = ui.button("Analizar", icon="bolt", on_click=self.recalcular).props("unelevated color=primary")
+        with ui.element("div").classes("an-caja column gap-2").props("data-estado=resultado") as self.caja_res:
+            with ui.row().classes("w-full items-center gap-3 no-wrap"):
+                self.lbl_ticker = ui.label("").classes("titulo-tk")
+                self.tarj = {"precio": ui.label("n/d").classes("titulo-px num")}
+                self.btn_wl = ui.button("Guardar en tu lista", icon="star_border", on_click=self.alternar_watchlist) \
+                    .props("flat dense size=sm color=amber data-accion=watchlist-toggle")
+                self.btn_wl.tooltip("Guarda o quita esta acción de tu lista (a la izquierda y en Watchlist); en la nube no persiste.")
+                ui.space()
+                self.lbl_estado = ui.label("").classes("text-caption txt-aviso").props("data-estado=progreso")
+                # Resultado guardado: fecha y hora del calculo mostrado y boton para rehacerlo (historial.py)
+                self.lbl_calculado = ui.label("").classes("text-caption txt-muted ellipsis").style("min-width: 0") \
+                    .props("data-hist=calculado")
+                self.btn_actualizar = ui.button("Actualizar", icon="update", on_click=self.actualizar) \
+                    .props("flat dense size=sm data-accion=actualizar")
+                self.btn_actualizar.tooltip("Rehace el cálculo mostrado con datos nuevos. El anterior queda en Historial.")
+                self.btn_actualizar.visible = False
+                self.btn_avisos = ui.button("Avisos", icon="notifications", color=None).props("flat dense size=sm data-accion=avisos")
+                with self.btn_avisos, ui.menu(), ui.element("div").classes("menu-panel").style("max-width: 440px"):
+                    self.avisos = ui.column().classes("gap-1")
+            # ---- De un vistazo: donde comprar, cuanto vale, hacia donde va, cuanto fiarse
+            with ui.element("div").classes("heroe"):
+                self.heroe, self.heroe_sub = {}, {}
+                with ui.card().props("data-tarjeta=compra"):
+                    ui.label("Próximo nivel de compra").classes("heroe-et")
+                    self.heroe["compra"] = ui.label("n/d").classes("heroe-val num")
+                    self.heroe_sub["compra"] = ui.label("").classes("heroe-sub")
+                with ui.card().props("data-tarjeta=valor"):
+                    ui.label("Valor justo").classes("heroe-et")
+                    self.heroe["valor"] = ui.label("n/d").classes("heroe-val num")
+                    self.heroe_sub["valor"] = ui.label("").classes("heroe-sub")
+                    self.btn_conf_vj = ui.button("Calcular valor justo", icon="calculate", on_click=self.calcular_valor_justo) \
+                        .props("dense outline size=sm data-accion=conf-calcular-vj")
+                    self.btn_conf_vj.visible = False
+                with ui.card().props("data-tarjeta=regimen"):
+                    ui.label("Tendencia").classes("heroe-et")
+                    self.reg_chip = ui.label("n/d").classes("etapa-chip etapa-nd").props("data-reg=chip tabindex=0")
+                    with self.reg_chip:
+                        self.reg_tip = ui.tooltip("")
+                    self.heroe_sub["regimen"] = ui.label("").classes("heroe-sub")
+                with ui.card().props("data-tarjeta=senal"):
+                    ui.label("Solidez de la señal").classes("heroe-et")
+                    self.tarj["confiabilidad"] = ui.label("n/d").classes("heroe-val num")
+                    self.barra_conf = ui.linear_progress(value=0, show_value=False, size="4px").props("rounded")
+                    self.tarj_cob = ui.label("").classes("heroe-sub")
+                    self.senal_nota = ui.label("").classes("heroe-sub")
+                    self.tarj_cob.tooltip("Confiabilidad de 0 a 100. Cobertura: parte del peso que tenía dato; los componentes "
+                                          "sin dato se excluyen, no cuentan como 0. El detalle está más abajo.")
+            # ---- Grafico + plan de compra
+            with ui.element("div").classes("graf-plan"):
+                with ui.column().classes("gap-1 w-full").style("min-width: 0"):
+                    with ui.row().classes("w-full items-center no-wrap gap-2"):
+                        self.tg_rango = ui.toggle(RANGOS_GRAFICO, value=RANGO_DEFECTO,
+                                                  on_change=lambda e: self._grafico_rango(e.value)) \
+                            .props("dense unelevated no-caps size=sm toggle-color=primary data-grafico=rango").classes("rango-graf")
+                        ui.space()
+                        with ui.button("Capas", icon="layers").props("flat dense size=sm data-accion=capas"):
+                            with ui.menu(), ui.element("div").classes("menu-panel").props("data-menu=capas"):
+                                ui.label("Familias de niveles").classes("lat-titulo")
+                                for clave, t in TOGGLES.items():
+                                    self._interruptor(t["label"], clave, True, lambda e, k=clave: self._toggle(k, e.value))
+                                ui.separator()
+                                ui.label("En el gráfico").classes("lat-titulo")
+                                # Activado por defecto (local y nube): la linea del Escenario Medio se ve en cuanto hay entradas
+                                self.sw_vj = self._interruptor("Mostrar Valor Justo", "valor_justo", VJ_LINEA_POR_DEFECTO,
+                                                               lambda e: self._toggle_vj(e.value))
+                                self.sw_vj_hist = self._interruptor("Valor justo histórico", "valor_justo_hist", True,
+                                                                    lambda e: self.refrescar(solo_figura=True), sangria=True)
+                                self.sw_reg = self._interruptor("Mostrar régimen", "regimen", True,
+                                                                lambda e: self.refrescar(solo_figura=True))
+                                self.sw_sup = self._interruptor("Mostrar niveles superados", "superados",
+                                                                MOSTRAR_SUPERADOS_POR_DEFECTO,
+                                                                lambda e: self.refrescar(), "data-sw=superados")
+                    # Contenedor vacio; static/charts/grafico_analisis.js crea ahi el grafico Lightweight Charts
+                    self.grafico = ui.element("div").classes("w-full graf-alto").props("data-grafico=analisis")
+                    self.grafico_id = self.grafico.html_id
+                with ui.element("div").classes("plan").props("data-bloque-plan=niveles"):
+                    with ui.row().classes("w-full items-baseline no-wrap justify-between"):
+                        ui.label("Plan de compra").classes("text-subtitle2")
+                        self.lbl_capital = ui.label("").classes("plan-sub num")
+                    self.plan = ui.column().classes("w-full gap-2").props("data-plan=lista")
+                    with ui.row().classes("w-full items-baseline no-wrap justify-between"):
+                        ui.label("Precio promedio si se llenan").classes("plan-sub")
+                        self.tarj["promedio"] = ui.label("n/d").classes("plan-dist num")
+                    self.plan_bt = ui.label("").classes("plan-sub").props("data-plan=backtest")
+            with ui.row().classes("w-full items-center no-wrap gap-2"):
+                self.nota_breve = ui.label("").classes("nota-breve").props("role=button tabindex=0 data-conf=breve") \
+                    .on("click", lambda _e: self.exp_detalle.open()).on("keydown.enter", lambda _e: self.exp_detalle.open())
+                ui.link(ATRIBUCION_LW, URL_TRADINGVIEW, new_tab=True).classes("text-caption").style("margin-left:auto") \
+                    .props("data-ng-atribucion=tradingview")
+            # ---- Detalle, plegado
+            with ui.expansion("Todos los niveles y métricas", icon="table_rows").props("dense data-det=niveles") \
+                    .classes("w-full modelo-sec"):
+                self._tabla_niveles()
+            self.exp_detalle = ui.expansion("Por qué: régimen, nivel, valoración y validación", icon="insights") \
+                .props("dense data-det=porque").classes("w-full modelo-sec")
+            with self.exp_detalle:
+                self._detalle_confluente()
+
+    def _tabla_niveles(self) -> None:
+        ui = self.ui
         self.lbl_bt = ui.label(texto_alcance_backtest({})).classes("text-caption txt-muted")
         self.tabla = ui.table(columns=[
             dict(name="nivel", label="Nivel", field="nivel", sortable=True, align="left"),
@@ -3944,8 +4187,8 @@ class Vista:
             dict(name="acciones", label="Acciones", field="acciones", sortable=True),
             dict(name="entrada", label="Precio entrada", field="entrada", sortable=True)],
             rows=[], row_key="id", selection="single",
-            on_select=self._fila_seleccionada).props("dense flat bordered dark no-data-label=\"Sin zonas: elige un "
-                                                     "ticker y pulsa Recalcular\"").classes("w-full")
+            on_select=self._fila_seleccionada).props("dense flat bordered dark hide-selected-banner no-data-label=\"Sin zonas: elige un "
+                                                     "ticker y pulsa Analizar\"").classes("w-full")
         # niveles superados: fila en gris/cursiva y chip con la fecha del cruce (informativos, sin capital ni metricas)
         self.tabla.props(":table-row-class-fn=\"r => (r.superado ? 'fila-superada' : '')\"")
         self.tabla.add_slot("body-cell-nivel", "<q-td :props=\"props\">{{ props.value }}<span v-if=\"props.row.superado\" "
@@ -3964,14 +4207,40 @@ class Vista:
         self.tabla.add_slot("body-cell-capital", _slot("'$' + props.value.toFixed(2)"))
         self.tabla.add_slot("body-cell-acciones", _slot("props.value.toFixed(4)"))
         self.tabla.add_slot("body-cell-entrada", _slot("'$' + props.value.toFixed(2)"))
-        # Historial de analisis del ticker (fichas PNG generadas en el servidor + resumen JSON)
-        with ui.card().classes("w-full p-3 gap-2").props("data-seccion=historial"):
-            with ui.row().classes("w-full items-center gap-2"):
-                ui.label("Historial de análisis").classes("text-subtitle2")
+
+    def _detalle_confluente(self) -> None:
+        """Modelo confluente: 3 pilares DESCRIPTIVOS, regimen y confiabilidad en detalle y la validacion leida del JSON."""
+        ui = self.ui
+        with ui.column().classes("w-full gap-2").props("data-bloque=confluente"):
+            with ui.row().classes("w-full gap-2 items-stretch"):
+                self.conf_val = {}
+                for clave, titulo in (("regimen", "Régimen (Weinstein · contexto)"),
+                                      ("nivel", "Nivel (zona más cercana bajo el precio)"),
+                                      ("valoracion", "Valoración (valor justo Medio)")):
+                    with ui.element("div").classes("pilar grow").style("flex: 1 1 220px").props(f"data-pilar={clave}"):
+                        ui.label(titulo).classes("text-caption txt-muted")
+                        self.conf_val[clave] = ui.label("n/d").classes("text-body2").style("font-weight:600")
+                        if clave == "regimen":
+                            self.reg_lineas = ui.column().classes("gap-0").props("data-reg=lineas")
+                            self.reg_trans = ui.label("").classes("text-caption txt-aviso").style("white-space: normal") \
+                                .props("data-reg=transicion")
+                with ui.element("div").classes("pilar grow").style("flex: 1 1 220px").props("data-pilar=confluencia"):
+                    ui.label("Confluencia").classes("text-caption txt-muted")
+                    self.tarj["confluencia"] = ui.label("n/d").classes("text-body2").style("font-weight:600")
+                    self.tarj_excl = ui.label("").classes("text-caption txt-aviso").style("white-space: normal")
+            self.conf_lectura = ui.label("").classes("text-body2").props("data-conf=lectura")
+            with ui.element("div").classes("nota-validacion w-full").props("data-conf=nota"):
+                self.conf_nota = ui.label("").classes("text-caption").props("data-conf=validacion")
+                self.conf_h4b = ui.label("").classes("text-caption").style("font-weight:600").props("data-conf=h4b")
+
+    def _panel_historial(self) -> None:
+        """Calculos guardados del ticker (fichas PNG generadas en el servidor + resumen JSON); se pinta al abrir la pestana."""
+        ui = self.ui
+        with ui.column().classes("w-full gap-2").props("data-seccion=historial"):
+            with ui.row().classes("w-full items-baseline gap-2"):
+                ui.label("Historial de análisis").classes("text-subtitle1")
                 self.lbl_hist = ui.label("").classes("text-caption txt-muted").props("data-hist=resumen")
-            self.hist_cont = ui.row().classes("w-full gap-3 items-stretch").style("overflow-x: auto; flex-wrap: nowrap") \
-                .props("data-hist=lista")
-            self._ctx_tareas = ui.element("div").style("display: none")   # contexto de UI de tareas en segundo plano
+            self.hist_cont = ui.row().classes("w-full gap-3 items-stretch").props("data-hist=lista")
         with ui.dialog() as self.dlg_hist, ui.card().classes("p-3 gap-2").style("max-width: 960px; width: 96vw") \
                 .props("data-hist=dialogo"):
             self.dlg_hist_titulo = ui.label("").classes("text-subtitle1")
@@ -3980,11 +4249,102 @@ class Vista:
             self.dlg_hist_comp = ui.column().classes("gap-0").props("data-hist=comparacion")
             ui.button("Cerrar", on_click=self.dlg_hist.close).props("flat")
 
+    # ---- lista lateral y plan de compra
+    def _alternar_orden(self) -> None:
+        self.orden_cercania = not self.orden_cercania
+        self.btn_orden.classes(remove="btn-claro txt-aviso", add="txt-aviso" if self.orden_cercania else "btn-claro")
+        self._pintar_lateral(forzar=True)
+
+    def _pintar_lateral(self, forzar: bool = False) -> None:
+        """Lista lateral desde los resumenes guardados: sin red, sin cargar resultados completos."""
+        if not hasattr(self, "lat"):
+            return
+        alm = hist.almacen_por_defecto()
+        filas = []
+        for t in self.watchlist:
+            lista = self.hist_lista if (self._hist_firma or (None,))[0] == t else alm.listar(t)
+            filas.append(fila_lateral(t, lista[0] if lista else None))
+        if self.orden_cercania:
+            filas = ordenar_por_cercania(filas)
+        firma = (self.ticker, tuple(tuple(f.items()) for f in filas))
+        if firma == self._lat_firma and not forzar:
+            return
+        self._lat_firma = firma
+        ui = self.ui
+        self.lat.clear()
+        with self.lat:
+            if not filas:
+                ui.label("Busca una acción arriba y guárdala con la estrella: aparecerá aquí con la distancia a su próximo "
+                         "nivel de compra.").classes("lat-sub q-pa-sm").style("white-space: normal")
+            for f in filas:
+                e = ui.element("div").classes("lat-fila" + (" activa" if f["ticker"] == self.ticker else "")) \
+                    .props(f"data-lat={f['ticker']} role=button tabindex=0") \
+                    .on("click", lambda _e, t=f["ticker"]: self.abrir_ticker(t)) \
+                    .on("keydown.enter", lambda _e, t=f["ticker"]: self.abrir_ticker(t))
+                with e:
+                    ui.element("div").classes(f"lat-etapa etapa-{f['etapa'] if f['etapa'] is not None else 'nd'}")
+                    ui.label(f["ticker"]).classes("lat-tk")
+                    ui.label(_fmt(f["precio"], "${:,.2f}") if f["calculado"] else "").classes("lat-px num")
+                    if not f["calculado"]:
+                        ui.label("Sin analizar").classes("lat-sub")
+                        ui.label("")
+                    else:
+                        ui.label("Sin nivel debajo" if f["dist"] is None else f"Nivel a {_pct_corto(f['dist'])}") \
+                            .classes("lat-sub num" + (" cerca" if f["cerca"] else ""))
+                        ui.label("" if f["upside"] is None else f"VJ {_pct_corto(f['upside'])}").classes("lat-sub num")
+                        with e, ui.tooltip(f"Cálculo del {f['fecha']}. Nivel = distancia al próximo nivel de compra; VJ = potencial "
+                                           "hasta el valor justo.").props("anchor=\"center right\" self=\"center left\" delay=600"):
+                            pass
+
+    def abrir_ticker(self, t: str) -> None:
+        """Muestra un ticker (lista lateral, ranking): resultado guardado al instante o analisis si no hay."""
+        if t not in self.sel_ticker.options:
+            self.sel_ticker.set_options([*self.sel_ticker.options, t])
+        self.sel_ticker.value = t  # dispara _ticker_cambiado y muestra el resultado cacheado
+        if self._pestana() not in ("analisis", "valor_justo", "historial"):
+            self.tabs.set_value("analisis")
+
+    def _pintar_plan(self, res: dict | None, zonas: list[dict]) -> None:
+        ui = self.ui
+        self.plan.clear()
+        self.plan_bt.text = frase_backtest(res)
+        cap = self._capital()
+        self.lbl_capital.text = f"${cap:,.0f} por acción" if cap else ""
+        with self.plan:
+            if res is not None and not zonas:
+                ui.label("No hay niveles con las capas activas entre el precio y un 30 % por debajo.").classes("plan-sub")
+            for t in tarjetas_plan(zonas, (res or {}).get("precio_actual")):
+                sel = t["id"] == self.nivel_sel
+                with ui.element("div").classes(f"plan-nivel n{t['id']}" + (" sel" if sel else "")) \
+                        .props(f"data-plan-nivel={t['id']} role=button tabindex=0 aria-pressed={'true' if sel else 'false'}") \
+                        .on("click", lambda _e, i=t["id"]: self.elegir_nivel(i)) \
+                        .on("keydown.enter", lambda _e, i=t["id"]: self.elegir_nivel(i)):
+                    with ui.row().classes("w-full items-baseline no-wrap justify-between gap-2"):
+                        ui.label(f"N{t['id']}  ${t['r_inf']:,.2f} – ${t['r_sup']:,.2f}").classes("plan-rango num")
+                        ui.label(_pct_corto(t["dist"])).classes("plan-dist num")
+                    if t["acciones"] > 0:
+                        ui.label(f"Límite ${t['r_sup']:,.2f} · {t['acciones']:.2f} acc. · ${t['capital']:,.0f}") \
+                            .classes("plan-sub num")
+                    ui.label(" + ".join(t["familias"])).classes("plan-sub")
+
+    def elegir_nivel(self, id_: int) -> None:
+        """Resalta un nivel en el grafico, el plan y la tabla; un segundo clic lo quita."""
+        self.nivel_sel = None if self.nivel_sel == id_ else id_
+        self.tabla.selected = [f for f in self.tabla.rows if f["id"] == self.nivel_sel]
+        self.tabla.update()
+        self.refrescar(solo_figura=True)
+
+    def _grafico_rango(self, barras: Any) -> None:
+        """Periodo visible del grafico (barras diarias; 0 = todo)."""
+        self._grafico_js(f"window.NivelesGrafico && window.NivelesGrafico.rango({json.dumps(self.grafico_id)}, {int(barras)})")
+
+    def _pestana(self) -> str:
+        """Nombre de la pestana activa (``tabs.value`` es el objeto Tab al inicio y luego su nombre)."""
+        v = self.tabs.value
+        return (v if isinstance(v, str) else getattr(v, "props", {}).get("name")) or "analisis"
+
     def _panel_valor_justo(self) -> None:
         ui = self.ui
-        with ui.element("div").classes("aviso-box w-full").props("data-nota=valor-justo"):
-            ui.label(fv.AVISO).classes("text-caption")
-            ui.label(fv.AVISO_ESCENARIOS).classes("text-caption")
         with ui.row().classes("w-full items-center gap-2").props("data-vj=metodo-fila"):
             ui.label("Método:").classes("text-body2").style("font-weight:600")
             self.vj_sel_metodo = ui.toggle(VJ_METODOS, value=VJ_METODO_DEFECTO,
@@ -3992,6 +4352,7 @@ class Vista:
                 .props("dense no-caps toggle-color=primary data-vj=metodo")
             self.vj_sel_metodo.tooltip("InvestingPro (Finbox): media simple de sus modelos publicados. Motor propio: "
                                        "pesos por familia, perfiles sectoriales y escenarios. Se recuerda por ticker.")
+            ui.label("Estimación con supuestos: no es un precio objetivo.").classes("text-caption txt-muted")
         self.vj_aviso_metodo = ui.label("").classes("text-caption txt-aviso").props("data-vj=aviso-metodo")
         self.vj_aviso_metodo.visible = False
         self.vj_msg = ui.label("").classes("txt-muted").props("data-vj=mensaje")
@@ -3999,8 +4360,8 @@ class Vista:
         with ui.row().classes("w-full items-center gap-3").props("data-vj=calcular") as fila_calc:
             self.btn_vj_calc = ui.button("Calcular valor justo", icon="calculate", on_click=self.calcular_valor_justo) \
                 .props("unelevated color=primary data-accion=vj-calcular")
-            ui.label("Rápido: sin backtest ni consultas SEC Form 4 / 13F (segundos, no minutos). «Recalcular» en el panel "
-                     "lateral hace el análisis completo.").classes("text-caption txt-muted")
+            ui.label("Rápido: sin backtest ni consultas SEC Form 4 / 13F (segundos, no minutos). «Analizar», arriba, "
+                     "hace el análisis completo.").classes("text-caption txt-muted")
         self.vj_fila_calc = fila_calc
         self.vj_fila_calc.visible = False
         # ---- Bloque 1: tarjeta "Fair Value" (4 KPIs en grid: 4 columnas, 2x2 en anchos medianos, 1 en estrechos)
@@ -4089,7 +4450,7 @@ class Vista:
                     ui.spinner(size="sm")
                     ui.label("Reconstruyendo la serie histórica…").classes("text-caption txt-muted")
                 self.vj_cargando.visible = False
-            self.vj_hist = ui.echart(opciones_historico_compacto(None, None, "Pulsa Recalcular para analizar un ticker")) \
+            self.vj_hist = ui.echart(opciones_historico_compacto(None, None, "Pulsa Analizar para analizar un ticker")) \
                 .classes("w-full vj-hist").style("height: 250px").props("data-grafico=vj-historico")
             ui.label(TEXTO_ILUSTRATIVA).classes("text-caption txt-muted").props("data-vj=ilustrativa")
             self.vj_hist_nota = ui.label("").classes("text-caption txt-aviso").props("data-vj=hist-nota")
@@ -4170,6 +4531,9 @@ class Vista:
                     self.vj_avisos = ui.column().classes("gap-0 w-full").props("data-vj=avisos")
                     ui.button("Restablecer supuestos", icon="restart_alt", on_click=self._vj_restablecer) \
                         .props("dense outline size=sm data-accion=vj-reset")
+        with ui.element("div").classes("aviso-box w-full").props("data-nota=valor-justo"):
+            ui.label(fv.AVISO).classes("text-caption")
+            ui.label(fv.AVISO_ESCENARIOS).classes("text-caption")
         for exp in (exp_b, exp_e, exp_s, exp_m, exp_p):   # el grafico de un acordeon cerrado mide 0: se redimensiona al abrir
             exp.on_value_change(lambda _e: self._vj_resize())
         self._vj_poner_sliders(automatico=True)   # sliders = parametros reales (sin ticker no hay entradas que lo hagan)
@@ -4184,7 +4548,7 @@ class Vista:
         return self.vj_dict if self.ticker is not None and self.ticker == self.vj_ticker else None
 
     def _vj_cambio_entradas(self) -> bool:
-        """True si las entradas de valoracion del ticker actual no son las ya cargadas (otro ticker o nuevo Recalcular)."""
+        """True si las entradas de valoracion del ticker actual no son las ya cargadas (otro ticker o nuevo Analizar)."""
         return self._vj_dict_actual() is not self.vj_dict or self.ticker != self.vj_ticker
 
     def _vj_sincronizar(self) -> None:
@@ -4556,7 +4920,7 @@ class Vista:
             ui.notify(f"{t}: no se pudieron obtener las entradas de valoración (ver Avisos en Análisis).", type="warning",
                       multi_line=True)
         else:
-            ui.notify(f"{t}: valor justo calculado (sin backtest; «Recalcular» hace el análisis completo).", type="positive")
+            ui.notify(f"{t}: valor justo calculado (sin backtest; «Analizar» hace el análisis completo).", type="positive")
         if t == self.ticker:
             self.refrescar()       # KPIs, barras, serie y linea del Escenario Medio en Analisis
         if t != self.ticker or not ok:
@@ -4591,25 +4955,26 @@ class Vista:
             pass
 
     def _tab_cambiada(self, valor: Any) -> None:
+        valor = self._pestana()
         if valor == "valor_justo":
             self._vj_resize()
+        elif valor == "historial":
+            self._pintar_fichas()
+        elif valor == "modelo" and not self.cont_modelo.default_slot.children:
+            with self.cont_modelo:
+                renderizar_modelo(contenido_modelo())
         elif valor == "analisis":
             self._grafico_reaplicar()
 
     def _analisis_visible(self) -> bool:
         """True si la pestana Analisis es la activa (``tabs.value`` es el objeto Tab al inicio y luego su nombre)."""
-        tabs = getattr(self, "tabs", None)
-        if tabs is None:
-            return True
-        v = tabs.value
-        nombre = v if isinstance(v, str) or v is None else getattr(v, "props", {}).get("name")
-        return nombre in (None, "analisis")
+        return getattr(self, "tabs", None) is None or self._pestana() == "analisis"
 
     def _grafico_reaplicar(self) -> None:
         """Al volver a Analisis envia el ultimo estado completo del grafico si algo cambio mientras estaba oculto.
 
         Con otra pestana activa el contenedor del grafico esta fuera del DOM: un calculo hecho desde Valor Justo (boton
-        rapido o Recalcular) o desde el ranking no se envia (el JS agotaria sus reintentos de montaje y el grafico
+        rapido o Analizar) o desde el ranking no se envia (el JS agotaria sus reintentos de montaje y el grafico
         quedaria en «Sin datos»); se marca pendiente y aqui se manda una vez con velas + overlays vigentes."""
         if not self._grafico_pendiente or not getattr(self, "grafico_id", None):
             return
@@ -4646,7 +5011,7 @@ class Vista:
         if self.vj_entradas is None or not df_valido(df):
             self._vj_seq_serie += 1
             self._vj_cargando(False)
-            self._vj_pintar_serie(None, "Sin precios en memoria para la serie histórica: pulsa Recalcular")
+            self._vj_pintar_serie(None, "Sin precios en memoria para la serie histórica: pulsa Analizar")
             return
         h = self._vj_huella()
         CACHE_SERIES.maximo = MAX_SERIES_NUBE if userdata.en_nube() else MAX_SERIES_LOCAL
@@ -4736,12 +5101,12 @@ class Vista:
             self._vj_boton_calcular(esc is None)
             if esc is None:
                 t = self.ticker
-                self.vj_msg.text = ("Pulsa Recalcular para analizar el ticker y obtener las entradas de valoración."
+                self.vj_msg.text = ("Pulsa Analizar para analizar el ticker y obtener las entradas de valoración."
                                     if not t else
                                     f"Sin entradas de valoración para {t}: pulsa «Calcular valor justo de {t}» (rápido) "
-                                    "o Recalcular para el análisis completo." if not res else
+                                    "o Analizar para el análisis completo." if not res else
                                     "Este análisis no trae entradas de valoración (ver Avisos en Análisis); pulsa "
-                                    f"«Calcular valor justo de {t}» o Recalcular.")
+                                    f"«Calcular valor justo de {t}» o Analizar.")
                 for k in self.vj_kpi:
                     self.vj_kpi[k].text = "n/d" if k != "incert" else ""
                 for k in self.vj_kpi_sub:
@@ -4767,7 +5132,7 @@ class Vista:
                 self._vj_seq_serie += 1
                 self._vj_cargando(False)
                 self._vj_pintar_serie(None, f"Pulsa «Calcular valor justo de {t}» (arriba)" if t else
-                                      "Pulsa Recalcular para analizar un ticker")
+                                      "Pulsa Analizar para analizar un ticker")
                 return
             self.vj_msg.text = ""
             med = esc["medio"]
@@ -5039,9 +5404,6 @@ class Vista:
 
     def _panel_watchlist(self) -> None:
         ui = self.ui
-        with ui.element("div").classes("aviso-box w-full").props("data-nota=watchlist-intro"):
-            for linea in TEXTO_WATCHLIST_INTRO:
-                ui.label(linea).classes("text-caption")
         with ui.row().classes("w-full items-center gap-2 no-wrap"):
             self.in_wl_ticker = ui.input("Añadir ticker", placeholder="NVDA").props("dense outlined dark") \
                 .classes("w-40").on("keydown.enter", lambda _e: self.anadir_manual())
@@ -5053,7 +5415,7 @@ class Vista:
                                             on_click=self.cargar_ejemplo).props("flat")
             self.btn_wl_vaciar = ui.button("Vaciar", icon="delete_sweep", on_click=self.vaciar_lista) \
                 .props("flat color=negative")
-        self.cont_wl = ui.column().classes("w-full gap-0").props("data-lista=watchlist")
+        self.cont_wl = ui.element("div").classes("lista-wl").props("data-lista=watchlist")
         self._pintar_lista()
         with ui.row().classes("items-center gap-4"):
             self.btn_scan = ui.button("Escanear mi watchlist", icon="radar", on_click=self.escanear)
@@ -5061,11 +5423,8 @@ class Vista:
             self.btn_stop.visible = False
             self.sw_bt_wl = ui.switch("Incluir backtest (lento)", value=not userdata.en_nube())
             self.sw_vj_wl = ui.switch("Incluir valor justo (Upside)", value=not userdata.en_nube())
+            self.sw_cols_wl = ui.switch("Todas las columnas", value=False, on_change=lambda e: self._columnas_wl(e.value))
         self._actualizar_btn_scan()
-        # Notas visibles (no solo tooltips): el capital NO se reparte entre tickers y el score es solo orden.
-        with ui.element("div").classes("aviso-box w-full").props("data-nota=watchlist"):
-            self.nota_capital = ui.label(nucleo.NOTA_CAPITAL_BATCH).classes("text-caption")
-            self.nota_ranking = ui.label(nota_ranking()).classes("text-caption")
         self.prog = ui.linear_progress(value=0, show_value=False).props("color=amber").classes("w-full")
         self.prog.visible = False
         self.lbl_scan = ui.label("").classes("text-caption txt-muted")
@@ -5078,7 +5437,7 @@ class Vista:
             dict(name="confiabilidad", label="Confiabilidad", field="confiabilidad", sortable=True),
             dict(name="cobertura", label="Cobertura", field="cobertura", sortable=True),
             dict(name="mejor_zona", label="Mejor zona", field="mejor_zona", align="left"),
-            dict(name="dist_pct", label=f"{ETIQUETA_DIST_RSUP} %".capitalize(), field="dist_pct", sortable=True),
+            dict(name="dist_pct", label="Distancia al nivel %", field="dist_pct", sortable=True),
             dict(name="upside", label="Upside %", field="upside", sortable=True),
             dict(name="etapa", label="Etapa", field="etapa", sortable=True, align="left"),
             dict(name="rs", label="RS Mansfield", field="rs", sortable=True)],
@@ -5110,7 +5469,20 @@ class Vista:
         self.tabla_wl.add_slot("header-cell-dist_pct", _cabecera_con_ayuda(
             "Distancia % de r_sup (precio del límite GTC) de la mejor zona al precio actual."))
         self.tabla_wl.on("rowClick", self._click_ranking)
-        self.ui.label("Click en una fila para cargar el ticker en la vista Analisis.").classes("text-caption txt-muted")
+        ui.label("Clic en una fila para abrir la acción en Análisis.").classes("text-caption txt-muted")
+        with ui.expansion("Cómo funcionan la lista, el capital y el score", icon="help_outline") \
+                .props("dense data-nota=watchlist-intro").classes("w-full modelo-sec"):
+            for linea in TEXTO_WATCHLIST_INTRO:
+                ui.label(linea).classes("text-caption")
+            self.nota_capital = ui.label(nucleo.NOTA_CAPITAL_BATCH).classes("text-caption")
+            self.nota_ranking = ui.label(nota_ranking()).classes("text-caption")
+        self._columnas_wl(False)
+
+    def _columnas_wl(self, todas: bool) -> None:
+        """Ranking: columnas esenciales o todas (confluencia, confiabilidad, cobertura y RS)."""
+        self.tabla_wl.props["visible-columns"] = [c["name"] for c in self.tabla_wl.columns
+                                                  if todas or c["name"] not in COLUMNAS_AVANZADAS_WL]
+        self.tabla_wl.update()
 
     # ---- watchlist personalizada
     def _guardar_lista(self, items: list[dict]) -> bool:
@@ -5125,11 +5497,12 @@ class Vista:
         self.watchlist = userdata.tickers(items)
         self.sel_wl = {t: self.sel_wl.get(t, True) for t in self.watchlist}
         if hasattr(self, "sel_ticker"):
-            opciones = self.watchlist + ([self.ticker] if self.ticker and self.ticker not in self.watchlist else [])
+            opciones = list(self.watchlist) + ([self.ticker] if self.ticker and self.ticker not in self.watchlist else [])
             self.sel_ticker.set_options(opciones)
         if hasattr(self, "cont_wl"):
             self._pintar_lista()
             self._actualizar_btn_scan()
+        self._pintar_lateral()
         if hasattr(self, "btn_wl"):
             self._actualizar_btn_wl()
         return True
@@ -5167,8 +5540,7 @@ class Vista:
     def _actualizar_btn_wl(self) -> None:
         t = self.ticker
         esta = bool(t) and t in self.watchlist
-        self.btn_wl.text = ("Agregar a mi watchlist" if not t else
-                            f"Quitar {t} de mi watchlist" if esta else f"Agregar {t} a mi watchlist")
+        self.btn_wl.text = "En tu lista" if esta else "Guardar en tu lista"
         self.btn_wl.props(f"icon={'star' if esta else 'star_border'}")
         self.btn_wl.set_enabled(bool(t))
 
@@ -5221,7 +5593,31 @@ class Vista:
     def _ticker_cambiado(self, valor: str | None) -> None:
         self.ticker = validar_ticker(valor)
         self.nivel_sel = None
+        self.sel_ticker.run_method("hidePopup")   # al escribir y pulsar Enter, Quasar deja la lista abierta sobre los datos
+        self.sel_ticker.run_method("blur")
         self.refrescar()
+        self._quizas_analizar()
+
+    def _quizas_analizar(self) -> None:
+        """Elegir una accion sin calculo guardado la analiza sin otro clic (local; una vez por ticker y pagina)."""
+        t = self.ticker
+        if t is None or t in CACHE or t in self.intento_auto or self.ocupado or userdata.en_nube():
+            return
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:                       # sin bucle de eventos (pruebas)
+            return
+        from nicegui import background_tasks
+
+        async def _analizar() -> None:
+            if self.ticker != t or self.ocupado:   # ya eligio otra
+                return
+            try:
+                with self._ctx_tareas:
+                    await self.recalcular()
+            except (RuntimeError, KeyError):       # cliente cerrado
+                pass
+        background_tasks.create(_analizar(), name="analizar-al-elegir")
 
     def _toggle(self, clave: str, valor: bool) -> None:
         self.activos[clave] = bool(valor)
@@ -5236,9 +5632,7 @@ class Vista:
         t = (fila or {}).get("ticker")
         if not t:
             return
-        if t not in self.sel_ticker.options:
-            self.sel_ticker.set_options([*self.sel_ticker.options, t])
-        self.sel_ticker.value = t  # dispara _ticker_cambiado y muestra el resultado cacheado
+        self.abrir_ticker(t)
         self.tabs.set_value("analisis")
 
     def _detener_scan(self) -> None:
@@ -5257,6 +5651,9 @@ class Vista:
         else:
             self.btn.props(remove="loading")
         self.btn.set_enabled(not activo)
+        self._pintar_vacio(CACHE.get(self.ticker or ""))
+        if not activo:
+            self.lbl_estado.text = ""
         self.btn_scan.set_enabled(not activo)
         if hasattr(self, "btn_vj_calc"):
             self.btn_vj_calc.set_enabled(not activo)
@@ -5272,11 +5669,15 @@ class Vista:
         if cap is None:
             ui.notify("El capital debe ser un numero mayor que 0", type="warning")
             return
-        self.ticker, self.nivel_sel = t, None
+        self.ticker, self.nivel_sel, self.calculando, res = t, None, t, None
+        self.intento_auto.add(t)
         self._ocupar(True)
         params = parametros_ui(bool(self.sw_bt.value), bool(self.sw_sec.value))
         try:
-            res = await calcular_ticker(t, cap, self.sw_bt.value, self.sw_sec.value)
+            if VISTA_PREVIA and t not in CACHE and (self.sw_bt.value or self.sw_sec.value) and not userdata.en_nube():
+                res = await self._vista_previa(t, cap)
+            if res is None or res.get("precio_actual") is not None:     # sin precios en la previa: no insistir
+                res = await calcular_ticker(t, cap, self.sw_bt.value, self.sw_sec.value)
         except Exception as e:  # noqa: BLE001
             ui.notify(f"Fallo inesperado al calcular {t}: {type(e).__name__}: {e}", type="negative", multi_line=True)
             return
@@ -5298,7 +5699,22 @@ class Vista:
         else:
             ui.notify(f"{t}: analisis completo.", type="positive")
         self.refrescar()
+        self._quizas_analizar()     # la accion elegida mientras se calculaba esta
         liberar_memoria()  # nube (512 MB): liberar los DataFrames temporales del calculo
+
+    async def _vista_previa(self, t: str, cap: float) -> dict | None:
+        """Ticker sin calculo: primero precios, niveles y tendencia (~2 s); valor justo, SEC y backtest llegan con el analisis
+        completo, que lo sustituye. Los limites de los niveles son los mismos en los dos."""
+        try:
+            previa = await calcular_niveles(t, cap)
+        except (RuntimeError, BrokenProcessPool, PicklingError, OSError):   # sin proceso de calculo: directo al completo
+            return None
+        if previa.get("precio_actual") is not None:
+            CACHE[t] = sellar_resultado({**previa, "calculo_rapido": True}, parametros_ui(False, False, False))
+            if t == self.ticker:
+                self.refrescar()
+                self.lbl_estado.text = "Completando: valor justo, SEC y backtest…"
+        return previa
 
     async def escanear(self) -> None:
         ui = self.ui
@@ -5321,6 +5737,7 @@ class Vista:
         if nube:
             ESCANEO_NUBE["activo"] = True
         self.detener = False
+        self.calculando = None
         self._ocupar(True)
         self.btn_stop.visible = True
         self.prog.visible = True
@@ -5378,6 +5795,7 @@ class Vista:
         if not hasattr(self, "tabla"):
             return
         self._actualizar_btn_wl()
+        self.lbl_ticker.text = self.ticker or ""
         res = CACHE.get(self.ticker or "")
         if res is None and not solo_figura:
             res = self._cargar_guardado(self.ticker)   # abrir un ticker ya calculado: desde disco, al instante
@@ -5386,12 +5804,15 @@ class Vista:
             estado = self._pintar_calculado(res)
             self._pintar_historial()
             self._quizas_auto_recalcular(res, estado)
+            self._pintar_lateral()
+        self._pintar_vacio(res)
         if res is None:
             self._zonas_vista = []
             self._pintar_grafico(None, [], None, None)
             self.tabla.rows = []
             self.tabla.update()
             self._tarjetas(None, [])
+            self._pintar_plan(None, [])
             self._vj_actualizar()
             self._pintar_confluente()
             return
@@ -5407,16 +5828,39 @@ class Vista:
         cambio = self._vj_cambio_entradas()  # ANTES de _vj_para_grafico, que sincroniza y lo dejaria en False
         vj = self._vj_para_grafico()
         self._pintar_grafico(res, zonas, av if "valoracion" in act else None, sub, vj, sup)
+        self._pintar_plan(res, zonas)
         if solo_figura:
             return
         if cambio:
-            self._vj_actualizar()  # entradas nuevas (otro ticker o nuevo Recalcular)
+            self._vj_actualizar()  # entradas nuevas (otro ticker o nuevo Analizar)
         filas = filas_tabla(zonas, res.get("backtest_resumen"), res.get("precio_actual")) +             filas_superadas(sup, res.get("precio_actual"))
         self.tabla.rows = filas
         self.tabla.selected = [f for f in filas if f["id"] == self.nivel_sel]
         self.tabla.update()
         self._tarjetas(res, zonas)
         self._pintar_confluente()
+
+    def _pintar_vacio(self, res: dict | None) -> None:
+        """Sin calculo: mensaje y boton en lugar de tarjetas llenas de «n/d»."""
+        self.caja_res.visible = res is not None
+        self.caja_vacia.visible = res is None
+        if res is not None:
+            return
+        self.vacio_carga.visible = self.ocupado
+        self.btn_vacio.visible = not self.ocupado and self.ticker is not None
+        if self.ticker is None:
+            self.vacio_titulo.text = "Busca una acción para empezar"
+            self.vacio_txt.text = "Escribe un símbolo arriba (por ejemplo NVDA) y pulsa Enter, o elige una de tu lista."
+        elif self.ocupado and self.calculando != self.ticker:
+            self.vacio_titulo.text = f"{self.ticker} espera su turno"
+            self.vacio_txt.text = f"Ahora se calcula {self.calculando or 'tu lista'}. Al terminar, pulsa Analizar si no arranca sola."
+        elif self.ocupado:
+            self.vacio_titulo.text = f"Analizando {self.ticker}"
+            self.vacio_txt.text = "Los niveles aparecen en unos segundos; después se completan el valor justo, la SEC y el backtest."
+        else:
+            self.vacio_titulo.text = f"{self.ticker} aún no está analizada"
+            self.vacio_txt.text = "Se descargan precios y reportes, y se calculan niveles, valor justo y tendencia."
+        self.btn_vacio.text = f"Analizar {self.ticker or ''}".strip()
 
     def _superadas_vista(self, res: dict | None) -> list[dict]:
         """Niveles superados visibles: [] con el toggle apagado; si no, los del calculo y los del historial del ticker
@@ -5481,7 +5925,7 @@ class Vista:
         """Chip de regimen (color por etapa) con RS, pendiente y distancia a la SMA30, semanas y confianza heuristica."""
         rr = resumen_regimen((res or {}).get("regimen")) if res else resumen_regimen(None)
         if res is None:
-            rr = {**rr, "texto": "n/d", "tooltip": "Pulsa Recalcular o «Calcular valor justo» para obtener el régimen."}
+            rr = {**rr, "texto": "n/d", "tooltip": "Pulsa Analizar o «Calcular valor justo» para obtener el régimen."}
         self.reg_chip.classes(remove="etapa-1 etapa-2 etapa-3 etapa-4 etapa-nd", add=rr["clase"])
         self.reg_chip.text = rr["texto"]
         self.reg_chip.props(f"data-etapa={rr['etapa'] if rr['etapa'] is not None else 'nd'}")
@@ -5491,6 +5935,10 @@ class Vista:
             for linea in rr["lineas"]:
                 self.ui.label(linea).classes("text-caption txt-muted").style("white-space: normal")
         self.reg_trans.text = rr["transicion"] or ""
+        sem = ((res or {}).get("regimen") or {}).get("semanas_en_etapa")
+        self.heroe_sub["regimen"].text = " · ".join(
+            ([] if rr["rs"] is None else [f"{'mejor' if rr['rs'] >= 0 else 'peor'} que el mercado (RS {_es(rr['rs'], 1)})"])
+            + ([] if sem is None else [f"{sem} semana{'s' if sem != 1 else ''}"]))
 
     def _pintar_confluente(self) -> None:
         """Bloque «Modelo confluente»: pilares, lectura en una linea y nota de validacion (siempre visible)."""
@@ -5499,6 +5947,7 @@ class Vista:
         res = CACHE.get(self.ticker or "")
         nota = nota_validacion_regimen()
         self.conf_nota.text, self.conf_h4b.text = nota["texto"], nota["h4b"]
+        self.nota_breve.text = nota["breve"] + " Ver detalle"
         if res is None:
             for k in self.conf_val:
                 self.conf_val[k].text = "n/d"
@@ -5515,10 +5964,18 @@ class Vista:
             self.conf_val["valoracion"].text = pil["valoracion"]["texto"]
             self.btn_conf_vj.visible = False
         else:
-            self.conf_val["valoracion"].text = "Sin calcular"
-            self.btn_conf_vj.visible = True
+            en_curso = self.ocupado and self.calculando == self.ticker
+            self.conf_val["valoracion"].text = "Calculando…" if en_curso else "Sin calcular"
+            self.btn_conf_vj.visible = not en_curso
             self.btn_conf_vj.text = f"Calcular valor justo de {self.ticker}" if self.ticker else "Calcular valor justo"
         self.conf_lectura.text = "Lectura: " + pil["lectura"]
+        n, v = pil["nivel"], pil["valoracion"]
+        self.heroe["compra"].text = f"${n['r_inf']:,.2f} – ${n['r_sup']:,.2f}" if n else "Sin nivel cercano"
+        self.heroe_sub["compra"].text = (f"N{n['nivel']} · {_pct_corto(n['dist_pct'])} desde el precio" if n else
+                                         "Nada entre el precio y un 30 % por debajo")
+        self.heroe["valor"].text = f"${v['fair']:,.2f}" if v else self.conf_val["valoracion"].text
+        self.heroe_sub["valor"].text = f"{_pct_corto(v['upside_pct'])} de potencial" if v else ""
+        self.heroe["valor"].classes(remove="txt-ok txt-error", add="" if not v else "txt-ok" if v["upside_pct"] >= 0 else "txt-error")
         self.pilares = pil
 
     # ---- resultados persistidos e historial (src/reporting/historial.py)
@@ -5550,7 +6007,7 @@ class Vista:
             return None
         fresco, motivo = frescura_resultado(res)
         self.lbl_calculado.text = texto_calculado(res, fresco, motivo)
-        self.lbl_calculado.classes(replace="text-caption " + ("txt-muted" if fresco else "txt-aviso"))
+        self.lbl_calculado.classes(replace="text-caption ellipsis " + ("txt-muted" if fresco else "txt-aviso"))
         self.btn_actualizar.visible = True
         self.btn_actualizar.set_enabled(not self.ocupado)
         return fresco, motivo
@@ -5579,7 +6036,7 @@ class Vista:
             pass
 
     async def actualizar(self, automatico: bool = False) -> None:
-        """Boton «Actualizar»: rehace el calculo del tipo mostrado (completo -> Recalcular; rapido -> valor justo)."""
+        """Boton «Actualizar»: rehace el calculo del tipo mostrado (completo -> Analizar; rapido -> valor justo)."""
         res = CACHE.get(self.ticker or "") or {}
         p = res.get("parametros_calculo") or {}
         if automatico:
@@ -5631,18 +6088,29 @@ class Vista:
             return
         self._hist_firma = firma
         self.hist_lista = lista
-        self.hist_cont.clear()
+        self._hist_pintado = None
+        self._pintar_lateral()
         if not lista:
             self.lbl_hist.text = ("Aún no hay cálculos guardados de este ticker." if self.ticker else "")
             if not alm.en_disco:
                 self.lbl_hist.text += " En la nube el historial es mínimo y solo en memoria."
+        else:
+            self.lbl_hist.text = (f"{len(lista)} cálculo{'s' if len(lista) != 1 else ''} guardado"
+                                  f"{'s' if len(lista) != 1 else ''} · clic en una ficha para verla en grande")
+        if self._pestana() == "historial":     # las miniaturas (PNG en base64) solo se envian si se van a ver
+            self._pintar_fichas()
+
+    def _pintar_fichas(self) -> None:
+        """Fichas de la pestana Historial para ``self.hist_lista`` (una vez por lista)."""
+        if self._hist_pintado == self._hist_firma:
             return
-        self.lbl_hist.text = (f"{len(lista)} cálculo{'s' if len(lista) != 1 else ''} guardado"
-                              f"{'s' if len(lista) != 1 else ''} · clic en una ficha para verla en grande")
+        self._hist_pintado = self._hist_firma
+        alm, lista = hist.almacen_por_defecto(), self.hist_lista
+        self.hist_cont.clear()
         with self.hist_cont:
             for r in lista:
                 d = tarjeta_historial(r)
-                with self.ui.card().classes("p-2 gap-1 cursor-pointer").style("min-width: 230px; max-width: 260px") \
+                with self.ui.card().classes("p-2 gap-1 cursor-pointer").style("width: 250px") \
                         .props(f"data-hist-id={d['id']}").on("click", lambda _e, i=d["id"]: self.abrir_historial(i)):
                     mini = alm.leer_png(self.ticker, d["id"], mini=True) if d["tiene_png"] else None
                     if mini:
@@ -5724,15 +6192,26 @@ class Vista:
             self.tarj_cob.text = ""
             self.tarj_excl.text = ""
             self.lbl_bt.text = texto_alcance_backtest({})
+            self.btn_avisos.visible = False
             with self.avisos:
-                self.ui.label(f"{self.ticker}: pulsa Recalcular para analizarlo." if self.ticker
-                              else "Elige un ticker y pulsa Recalcular.").classes("txt-muted")
+                self.ui.label(f"{self.ticker}: pulsa Analizar para analizarlo." if self.ticker
+                              else "Elige un ticker y pulsa Analizar.").classes("txt-muted")
             return
         d = resumen_tarjetas(res, zonas)
         self.tarj["precio"].text = _fmt(d["precio"], "${:,.2f}")
         self.tarj["confluencia"].text = _fmt(d["confluencia"]) + "/100"
-        self.tarj["confiabilidad"].text = _fmt(d["confiabilidad"]) + "/100"
-        self.tarj_cob.text = "" if d["cobertura"] is None else f"cobertura {d['cobertura'] * 100:.0f} %"
+        self.tarj["confiabilidad"].text = _fmt(d["confiabilidad"]) + ("" if d["confiabilidad"] is None else "/100")
+        self.barra_conf.value = (d["confiabilidad"] or 0.0) / 100.0
+        cob = d["cobertura"]
+        self.tarj_cob.text = "" if cob is None else f"cobertura {cob * 100:.0f} %"
+        self.senal_nota.text = ("provisional: faltan la SEC y el backtest" if res.get("calculo_rapido") or
+                                (cob is not None and cob < COBERTURA_PROVISIONAL) else "")
+        self.tarj["confiabilidad"].style(f"opacity: {0.6 if self.senal_nota.text else 1}")
+        n_av = len(d["avisos"]) + len(d["errores"])
+        self.btn_avisos.visible = bool(n_av or d["earnings"])
+        self.btn_avisos.text = f"{n_av} aviso{'s' if n_av != 1 else ''}" if n_av else "Próximo reporte"
+        self.btn_avisos.classes(remove="txt-error txt-aviso btn-claro",
+                                add="txt-error" if d["errores"] else "txt-aviso" if n_av else "btn-claro")
         self.tarj_excl.text = f"sin dato: {', '.join(d['sin_dato'])}" if d["sin_dato"] else ""
         self.tarj["promedio"].text = _fmt(d["precio_promedio"], "${:,.2f}")
         self.lbl_bt.text = d["alcance_backtest"]
@@ -5787,14 +6266,17 @@ def config_ejecucion(env: dict | None = None, pywebview_ok: bool | None = None) 
     return cfg
 
 
-MODULOS_PRECARGA = ("src.validation.scoring", "src.data.sec_edgar", "src.data.stock_act", "src.levels.valuation_floors",
-                    "src.levels.fair_value_ip", "src.validation.backtest_ranges", "src.levels.regimen")
+MODULOS_PRECARGA = ("src.validation.scoring", "src.levels.valuation_floors", "src.levels.fair_value_ip",
+                    "src.validation.backtest_ranges", "src.levels.regimen")
+MODULOS_PRECARGA_NUBE = MODULOS_PRECARGA + ("src.data.sec_edgar", "src.data.stock_act")   # en local solo los usa el hijo
 
 
-def precargar_modulos(modulos=MODULOS_PRECARGA) -> None:
-    """Importa en segundo plano los modulos pesados que la UI carga de forma perezosa (scipy via scoring, edgartools...).
-    Asi la primera pagina y el primer analisis no pagan esas importaciones (~3-5 s, mucho mas en frio)."""
+def precargar_modulos(modulos=None) -> None:
+    """Importa en segundo plano los modulos que la UI carga de forma perezosa, para que la primera pagina no los pague.
+    En local, edgartools y el STOCK Act (~35 MB) quedan fuera: el analisis corre en el proceso de calculo."""
     import importlib
+    if modulos is None:
+        modulos = MODULOS_PRECARGA_NUBE if userdata.en_nube() else MODULOS_PRECARGA
     for m in modulos:
         try:
             importlib.import_module(m)
@@ -5802,11 +6284,58 @@ def precargar_modulos(modulos=MODULOS_PRECARGA) -> None:
             pass
 
 
+NOMBRE_INSTANCIA = "niveles-compra-institucional"
+
+
+@app.post("/mostrar")
+def mostrar_ventana() -> dict:
+    """La llama una segunda apertura de la app: trae al frente la ventana que ya existe (ver ``otra_instancia``)."""
+    w = app.native.main_window
+    if w is not None:
+        try:
+            w.restore()
+            w.show()
+        except Exception:  # noqa: BLE001  (traerla al frente es cortesia: la app sigue abierta igual)
+            pass
+    return {"app": NOMBRE_INSTANCIA}
+
+
+def otra_instancia(puerto: int, timeout: float = 1.5) -> bool:
+    """True si en ``puerto`` ya responde esta misma app (y le pide que muestre su ventana)."""
+    import urllib.request
+    try:
+        pet = urllib.request.Request(f"http://127.0.0.1:{puerto}/mostrar", data=b"", method="POST")
+        with urllib.request.urlopen(pet, timeout=timeout) as r:
+            return json.loads(r.read().decode("utf-8")).get("app") == NOMBRE_INSTANCIA
+    except Exception:  # noqa: BLE001  (nadie escucha, u otro programa)
+        return False
+
+
+def puerto_disponible(preferido: int, host: str = "127.0.0.1") -> int:
+    """``preferido`` si esta libre; si lo usa otro programa, uno libre cualquiera (antes la app se cerraba sin avisar)."""
+    import socket
+    for p in (preferido, 0):
+        with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as s:
+            try:
+                s.bind((host, p))
+                return s.getsockname()[1]
+            except OSError:
+                continue
+    return preferido
+
+
 def ejecutar() -> None:
+    import multiprocessing
     import threading
     from nicegui import ui
+    cfg = config_ejecucion()
+    if cfg["host"] == "127.0.0.1" and multiprocessing.current_process().name == "MainProcess":
+        if cfg["native"] and otra_instancia(cfg["port"]):
+            print("La app ya estaba abierta: se muestra su ventana.")
+            return
+        cfg["port"] = puerto_disponible(cfg["port"])
     app.on_startup(lambda: threading.Thread(target=precargar_modulos, name="precarga", daemon=True).start())
-    ui.run(pagina, **config_ejecucion())
+    ui.run(pagina, **cfg)
 
 
 def autotest_empaquetado(ruta_salida: str, dir_tmp: str | None = None) -> bool:
@@ -5839,9 +6368,11 @@ def autotest_empaquetado(ruta_salida: str, dir_tmp: str | None = None) -> bool:
         assert os.path.getsize(ruta) > 100
         return f"{matplotlib.get_backend()} {os.path.getsize(ruta)} B"
 
-    def _scipy():
-        from scipy import stats
-        return f"{stats.norm.cdf(0.0):.2f}"
+    def _senal():
+        import numpy as np
+        from src.levels.senal import find_peaks, gaussian_filter1d
+        x = gaussian_filter1d(np.array([0.0] * 10 + [9.0] + [0.0] * 10), 2.0)
+        assert find_peaks(x, 0.1)[0].tolist() == [10]
 
     def _recursos():
         faltan = [p for p in (RUTA_WATCHLIST, RUTA_METODOLOGIA, RUTA_RESULTADOS_REGIMEN,
@@ -5860,7 +6391,7 @@ def autotest_empaquetado(ruta_salida: str, dir_tmp: str | None = None) -> bool:
         chequear("import " + mod, lambda m=mod: importlib.import_module(m) and None)
     chequear("webview", lambda: importlib.import_module("webview") and None)
     chequear("matplotlib Agg savefig", _matplotlib)
-    chequear("scipy.stats", _scipy)
+    chequear("perfil de volumen (senal)", _senal)
     chequear("recursos", _recursos)
     chequear("certificados", _certificados)
     from src.__version__ import __version__

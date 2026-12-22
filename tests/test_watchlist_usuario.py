@@ -145,14 +145,14 @@ def test_escaneo_en_nube_secuencial_libera_memoria_y_ranking_liviano(cliente, mo
 def test_boton_alterna_agregar_y_quitar_con_persistencia(cliente):
     v = ui_mod.Vista()
     v.construir()
-    assert v.items == [] and v.btn_wl.text == "Agregar a mi watchlist" and not v.btn_wl.enabled
+    assert v.items == [] and v.btn_wl.text == "Guardar en tu lista" and not v.btn_wl.enabled
     v._ticker_cambiado("nvda")
-    assert v.ticker == "NVDA" and v.btn_wl.text == "Agregar NVDA a mi watchlist" and v.btn_wl.enabled
+    assert v.ticker == "NVDA" and v.btn_wl.text == "Guardar en tu lista" and v.btn_wl.enabled
     v.alternar_watchlist()
-    assert userdata.tickers(userdata.leer()) == ["NVDA"] and v.btn_wl.text == "Quitar NVDA de mi watchlist"
+    assert userdata.tickers(userdata.leer()) == ["NVDA"] and v.btn_wl.text == "En tu lista"
     assert "NVDA" in v.sel_ticker.options
     v.alternar_watchlist()
-    assert userdata.leer() == [] and v.btn_wl.text == "Agregar NVDA a mi watchlist"
+    assert userdata.leer() == [] and v.btn_wl.text == "Guardar en tu lista"
     v.alternar_watchlist()
     assert userdata.tickers(userdata.leer()) == ["NVDA"]
 

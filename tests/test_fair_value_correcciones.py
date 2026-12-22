@@ -38,7 +38,7 @@ def test_recalcular_con_interruptor_activo_repinta_la_pestana(vista):
     nuevo = ui_mod.CACHE["RICA"]
     ent_nueva = _entradas_ricas()
     ent_nueva.eps_ltm = 12.0
-    ui_mod.CACHE["RICA"] = {**nuevo, "entradas_valoracion": ent_nueva.to_dict()}   # como un nuevo Recalcular
+    ui_mod.CACHE["RICA"] = {**nuevo, "entradas_valoracion": ent_nueva.to_dict()}   # como un nuevo Analizar
     vista.refrescar()
     assert vista.vj_rows["graham"]["precio"].text == _dos(math.sqrt(22.5 * 12.0 * 25.0))
 

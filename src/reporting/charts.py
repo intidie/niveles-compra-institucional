@@ -58,11 +58,8 @@ def perfil_histograma(df: pd.DataFrame, anios: int = 5, n_bins: int = 70):
         i0 = min(int((l - lo) // paso), n_bins - 1)
         i1 = min(int((h - lo) // paso), n_bins - 1)
         hist[i0:i1 + 1] += v / (i1 - i0 + 1)
-    try:
-        from scipy.ndimage import gaussian_filter1d
-        hist = gaussian_filter1d(hist, 1.5)
-    except Exception:  # noqa: BLE001
-        pass
+    from src.levels.senal import gaussian_filter1d
+    hist = gaussian_filter1d(hist, 1.5)
     return lo + paso * (np.arange(n_bins) + 0.5), hist, paso
 
 
